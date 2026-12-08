@@ -160,30 +160,40 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
     visibleCount = PAGE_SIZE;
     showTrackCount();
     renderSearchResults();
-    const key = artist.item.externalIds?.youtube;
-    if (!key) return;
     const current = selection;
     const request = begin();
-    els.searchStatus.textContent = 'Loading songs from all releasesâ€¦';
-    try {
-      let offset = 0;
-      let failures = 0;
-      while (offset !== null) {
-        const response = await fetch('/api/global/songs/'+encodeURIComponent(key)+'?offset='+offset,{signal:request.signal});
-        if (!response.ok) throw Error();
-        const data = await response.json();
-        if (current !== selection) return;
-        tracks = [...new Map([...tracks,...data.tracks].map(track=>[track.id,track])).values()];
-        offset = data.next;
-        failures += data.failures;
+    if (!artist.unified && navigator.onLine) {
+      try {
+        const directory=await loadAlbumatyCollection('artist',artist.item,signalFor(request));
+        if (current !== selection || request.signal.aborted) return;
+        artist={...artist,...directory,unified:true};
+      } catch { if (request.signal.aborted) return; }
+    }
+    let remaining = artist.albums.slice();
+    async function load() {
+      const failed = [];
+      while (remaining.length && current === selection && !request.signal.aborted) {
+        const batch = remaining.splice(0,6);
+        const pages = await Promise.allSettled(batch.map(a=>loadAlbumatyCollection('album',a,signalFor(request))));
+        if (current !== selection || request.signal.aborted) return;
+        for (const [i,page] of pages.entries()) {
+          if (page.status === 'fulfilled') tracks = tracks.concat(page.value.tracks);
+          else failed.push(batch[i]);
+        }
+        tracks = [...new Map(tracks.map(t=>[t.recordingId || t.id,t])).values()];
         showTrackCount();
-        if (offset !== null) els.searchStatus.textContent += ' Loading more releases…';
-        else if (failures) els.searchStatus.textContent += ' Some releases could not be loaded.';
+        if (remaining.length) els.searchStatus.textContent += ' Loading more releases…';
         renderSearchResults();
       }
-    } catch {
-      if (current === selection && !request.signal.aborted) els.searchStatus.textContent = 'Could not load all releases. Showing available songs.';
+      if (failed.length && current === selection) {
+        remaining = failed;
+        const retry = document.createElement('button');
+        retry.textContent='Retry unloaded releases';
+        retry.onclick=()=>{retry.remove();load();};
+        els.searchStatus.append(retry);
+      }
     }
+    await load();
   }
 
   function showTrackCount() {
@@ -215,8 +225,8 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
       els.searchStatus.textContent = kind === 'artist' ? 'Loading artist playlistsâ€¦' : 'Loading tracksâ€¦';
     }
     renderSearchResults();
-    if (artist && kind === 'artist' && (!navigator.onLine || (!item.externalIds?.albumaty && !item.externalIds?.youtube) ||
-        session.catalog()?.hasFreshDirectory(item.id))) {
+    if (artist && kind === 'artist' && (!navigator.onLine || (!item.externalIds?.albumaty && !item.externalIds?.youtube && !item.externalIds?.musicbrainz) ||
+        (artist.unified && session.catalog()?.hasFreshDirectory(item.id)))) {
       pending = undefined;
       return;
     }
@@ -224,7 +234,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
       const result = await loadAlbumatyCollection(kind, item, signalFor(request));
       if (pending !== request) return;
       if (kind === 'artist') {
-        const directory = session.catalog()?.rememberDirectory(item.id, result) || result;
+        const directory = session.catalog()?.rememberDirectory(item.id, {...result,unified:true}) || result;
         artist = { item, ...directory };
         if (selection.kind === 'songs') {
           tracks = artist.tracks;

@@ -6,3 +6,7 @@ Aymmora supplies the Arabic SQLite catalog, artist aliases, album browser, playb
 
 Open an artist to browse albums or search a recording by its title. The home page offers Arabic, global and mixed collections. Right-click an Arabic track to save available full audio offline. Use Import audio to add an existing file; its embedded tags become searchable.
 
+
+## Web 15 providers
+
+MusicBrainz supplies artist aliases and release metadata when available. Playback tries a saved local file, YouTube Music, Audius, a regional source, then SoundCloud. Arabic catalog lookup uses the Albumaty worker, which can return Esm3 audio links. Jamendo requires JAMENDO_CLIENT_ID and SoundCloud requires SOUNDCLOUD_ACCESS_TOKEN in the environment of the Python server. Configure these locally before starting the server. Unconfigured providers are skipped.

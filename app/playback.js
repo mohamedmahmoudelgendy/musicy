@@ -106,9 +106,9 @@ export class Playback {
     let details;
     let source;
     try {
-      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(35000)]);
+      const signal = request.signal;
       details = previousDetails || await this.#loadTrack(item, signal);
-      if (details.sources?.length) {
+      if (details.sources) {
         source = await chooseRecordingAudio(this.#audio, details, request.signal);
       }
       if (this.#trackLoad !== request || this.#state.queue[this.#state.currentIndex] !== item) {
@@ -149,7 +149,7 @@ export class Playback {
     }
 
     this.#view.updateDeckUI(item);
-    if (details.local || source) this.#view.showPlaybackSource('Audio Ã‚Â· '+(details.local ? [details.sourceLabel, 'On device'].filter(Boolean).join(' · ') : source.label));
+    if (details.local || source) this.#view.showPlaybackSource('Audio · '+(details.local ? [details.sourceLabel, 'On device'].filter(Boolean).join(' · ') : source.label));
     this.#onQueueChanged();
     this.#onPlayed(item);
     this.#persist(restoreTime);
@@ -157,8 +157,11 @@ export class Playback {
     if (autoPlay) {
       try {
         await this.#audio.play();
-      } catch {
-        if (this.#state.queue[this.#state.currentIndex] === item) this.#view.updatePlayPauseUI(false);
+      } catch (error) {
+        if (this.#state.queue[this.#state.currentIndex] === item && !request.signal.aborted) {
+          if (error.name==='NotSupportedError' && this.recoverPlayback()) return;
+          this.#view.updatePlayPauseUI(false);
+        }
       }
     } else {
       this.#view.updatePlayPauseUI(false);

@@ -1,0 +1,125 @@
+"""Optional metadata and playback providers for the local player."""
+import re
+import functools
+import os
+import time
+import threading
+import requests
+
+_mb_lock = threading.Lock()
+_mb_last = 0.0
+
+
+@functools.lru_cache(maxsize=256)
+def mb_get(path, params):
+    global _mb_last
+    with _mb_lock:
+        time.sleep(max(0, _mb_last + 1.05 - time.monotonic()))
+        _mb_last = time.monotonic()
+        response = requests.get('https://musicbrainz.org/ws/2/' + path,
+            params=dict(params, fmt='json'), timeout=5,
+            headers={'User-Agent': 'AlphaMusic/15 (https://github.com/mohamedmahmoudelgendy/musicy)'})
+        response.raise_for_status()
+        return response.json()
+
+
+def identity(resource):
+    if not resource.startswith(('https://open.spotify.com/artist/', 'https://www.youtube.com/channel/')):
+        return {}
+    data = mb_get('url', (('resource', resource), ('inc', 'artist-rels')))
+    ids = {r['artist']['id'] for r in data.get('relations', []) if r.get('artist')}
+    if len(ids) != 1:
+        return {}
+    artist = mb_get('artist/' + ids.pop(), (('inc', 'aliases+url-rels'),))
+    links = [r['url']['resource'] for r in artist.get('relations', []) if 'url' in r]
+    return dict(mbid=artist['id'], aliases=[artist['name'], *[a['name'] for a in artist['aliases']]],
+                youtube=next((url.split('/channel/')[1].strip('/') for url in links if 'youtube.com/channel/' in url), None))
+
+
+@functools.lru_cache(maxsize=128)
+def candidates(provider, title, artist):
+    query = artist + ' ' + title
+    if provider == 'audius':
+        r = requests.get('https://api.audius.co/v1/tracks/search', params={'query':query,'limit':12}, timeout=5)
+        r.raise_for_status()
+        return [dict(title=t['title'],artist=t['user']['name'],label='Audius',
+                 url='https://api.audius.co/v1/tracks/'+t['id']+'/stream', downloadable=False)
+                for t in r.json()['data'] if not t.get('is_stream_gated') and t.get('is_streamable',True)]
+    if provider == 'jamendo' and os.getenv('JAMENDO_CLIENT_ID'):
+        r = requests.get('https://api.jamendo.com/v3.0/tracks/',params={'client_id':os.environ['JAMENDO_CLIENT_ID'],
+            'artist_name':artist,'namesearch':title,'limit':10,'format':'json'},timeout=5)
+        r.raise_for_status()
+        return [dict(title=t['name'],artist=t['artist_name'],label='Jamendo',url=t['audio'],
+                downloadUrl=t.get('audiodownload'),downloadable=t.get('audiodownload_allowed',False)) for t in r.json()['results']]
+    if provider == 'soundcloud' and os.getenv('SOUNDCLOUD_ACCESS_TOKEN'):
+        headers={'Authorization':'OAuth '+os.environ['SOUNDCLOUD_ACCESS_TOKEN']}
+        r=requests.get('https://api.soundcloud.com/tracks',params={'q':query,'access':'playable','limit':8},headers=headers,timeout=5)
+        r.raise_for_status()
+        rows=r.json()
+        results=[]
+        for t in rows.get('collection',[]) if isinstance(rows,dict) else rows:
+            if t.get('access')!='playable' or t['user']['username'].casefold()!=artist.casefold() or not t.get('stream_url'):
+                continue
+            streams=requests.get(t['stream_url'],headers=headers,timeout=5).json()
+            url=streams.get('http_mp3_128_url')
+            if url:
+                results.append(dict(title=t['title'],artist=artist,label='SoundCloud',url=url,downloadable=False))
+        return results
+    return []
+def metadata_releases(mbid):
+    albums = []
+    offset = 0
+    while True:
+        page = mb_get('release-group', (('artist',mbid),('limit',100),('offset',offset)))
+        rows = page['release-groups']
+        for row in rows:
+            albums.append(dict(id='mb-'+row['id'],title=row['title'],year=row.get('first-release-date','')[:4],
+                               edition=row.get('disambiguation','')))
+        offset += len(rows)
+        if not rows or offset >= page['release-group-count']:
+            return dict(albums=albums, tracks=[])
+
+
+def metadata_album(group):
+    editions = mb_get('release', (('release-group',group),('limit',100)))
+    rows = editions.get('releases',[])
+    if not rows:
+        return dict(albums=[],tracks=[])
+    release = min(rows,key=lambda r:(r.get('status')!='Official',r.get('date') or '9999'))
+    release = mb_get('release/'+release['id'], (('inc','recordings+artist-credits'),))
+    tracks=[]
+    for medium in release['media']:
+        for row in medium['tracks']:
+            rec=row['recording']
+            tracks.append(dict(id='musicbrainz-'+rec['id'],title=row['title'],album=release['title'],
+                artist=''.join(a['name']+a.get('joinphrase','') for a in rec.get('artist-credit',release['artist-credit'])),
+                duration=(row.get('length') or 0)/1000,sourceLabel='MusicBrainz',sourceType='mbcatalog'))
+    return dict(albums=[],tracks=tracks)
+@functools.lru_cache(maxsize=96)
+def audius_collection(key, artist):
+    base='https://api.audius.co/v1/'
+    def rows(path, **params):
+        r=requests.get(base+path,params=params,timeout=4)
+        r.raise_for_status()
+        return r.json()['data']
+    if artist:
+        users=[u for u in rows('users/search',query=key,limit=10) if u['name'].casefold()==key.casefold() and u.get('is_verified')]
+        if len(users)!=1: return dict(tracks=[],albums=[])
+        path='users/'+users[0]['id']+'/albums'
+    else:
+        path='playlists/'+key+'/tracks'
+    items=[]
+    while True:
+        page=rows(path,limit=50,offset=len(items))
+        items.extend(page)
+        if len(page)<50: break
+    if artist:
+        return dict(tracks=[],albums=[dict(id='au-'+a['id'],title=a['playlist_name'],year=(a.get('release_date') or '')[:4]) for a in items])
+    return dict(albums=[],tracks=[dict(id='au-'+t['id'],title=t['title'],artist=t['user']['name'],sourceType='audius',
+        sourceLabel='Audius',duration=t.get('duration'),playable=not t.get('is_stream_gated')) for t in items])
+def find_artist(query):
+    escaped=re.sub(r'([^\w\s])',r'\\\1',query)
+    page=mb_get('artist', (('query','artist:"'+escaped+'" OR alias:"'+escaped+'"'),('limit',5)))
+    return [dict(id='mb-'+a['id'],artistId='artist:mb:'+a['id'],title=a['name'],
+                 aliases=[v['name'] for v in a.get('aliases',[])],externalIds={'musicbrainz':a['id']},
+                 sourceLabel='MusicBrainz') for a in page.get('artists',[]) if int(a.get('score',0))>=92]

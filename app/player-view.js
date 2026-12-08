@@ -18,12 +18,7 @@ export function showPlaybackSource(label) {
 }
 
 export function showAlbumatyPlaybackError(item) {
-  if (!item.sourceUrl || item.sourceType === 'ytmusic') {
-    showPlaybackSource('Recording temporarily unavailable');
-    updatePlayPauseUI(false);
-    return;
-  }
-  showPlaybackSource('Recording temporarily unavailable');
+  showPlaybackSource('No playable full recording found');
   updatePlayPauseUI(false);
 }
 

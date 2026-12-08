@@ -16,7 +16,7 @@ export function createSearchSession(onResults, countSavedPlaylists) {
 
   function local(query, category) {
     const phrase = searchKey(query);
-    const hits = catalog?.find(query) || blank();
+    const hits = catalog?.find(query.replace(/^(?:أغنية|اغنية|اغنيه)\s+/u,'')) || blank();
     const result = project({ ...blank(), ...hits, albums: category !== 'tracks' && category !== 'artist'
       && phrase ? catalog?.albumsMatching(phrase) || [] : [] }, category);
     const artist = result.artists.some((item) => searchKey(item.title).startsWith(phrase));
@@ -35,10 +35,11 @@ export function createSearchSession(onResults, countSavedPlaylists) {
       const name = searchKey(item.title.replace(/^[اأإ]غان[يى]\s+/u, ''));
       return name.includes(phrase) || compactSearchKey(name).includes(compactSearchKey(phrase));
     };
+    const intent = catalog?.intent(query);
     const tracks = raw.songs.tracks.filter((track) => recordingVersion(track) === variant
-      && (versionedQuery(track.title).phrase.includes(phrase) || searchKey(track.artist).includes(phrase) || phrase.split(" ").every(t=>searchKey(track.artist+" "+track.title).includes(t))));
+      && ((intent?.title && searchKey(track.title).includes(intent.title) && [intent.artist.title,...(intent.artist.aliases || [])].some(n=>searchKey(n)===searchKey(track.artist))) || versionedQuery(track.title).phrase.includes(phrase) || searchKey(track.artist).includes(phrase) || phrase.split(" ").every(t=>searchKey(track.artist+" "+track.title).includes(t))));
     const filtered = {
-      ...raw, songs: { tracks }, artists: variant ? [] : raw.artists.filter(relevant),
+      ...raw, songs: { tracks }, artists: variant ? [] : raw.artists.filter(a=>relevant(a) || a.aliases?.some(name=>compactSearchKey(name)===compactSearchKey(phrase))),
       albums: variant ? [] : raw.albums.filter(relevant)
     };
     const result = catalog?.merge(filtered) || filtered;
@@ -50,7 +51,7 @@ export function createSearchSession(onResults, countSavedPlaylists) {
 
   function request(query, key) {
     if (!inFlight.has(key)) {
-      const pending = searchCatalog(query, AbortSignal.timeout(10_000))
+      const pending = searchCatalog(query, AbortSignal.timeout(14_000), catalog?.intent(query))
         .then((data) => remember(query, key, data)).finally(() => inFlight.delete(key));
       inFlight.set(key, pending);
     }
@@ -64,6 +65,7 @@ export function createSearchSession(onResults, countSavedPlaylists) {
       .some(name => compactSearchKey(name) === compactSearchKey(requestState.query)));
     const result = project({
       ...hits,
+      bestTrack: hits.bestTrack || (catalog?.intent(requestState.query)?.title ? remote?.songs.tracks[0] : null),
       bestArtist: hits.bestArtist || (exact.length === 1 ? exact[0] : null),
       tracks: mergeRows(hits.tracks, remote?.songs.tracks, 'recordingId'),
       artists: mergeRows(hits.artists, remote?.artists, 'artistId'),
@@ -89,9 +91,6 @@ export function createSearchSession(onResults, countSavedPlaylists) {
     const cached = cache.get(key);
     if (cached?.expires > Date.now()) return show(state, hits, cached.result);
     if (!key || !navigator.onLine || (!submit && key.length < 3)) return show(state, hits);
-    const hasArtist = Boolean(hits.bestArtist || hits.artists.some(artist =>
-      [artist.title,...(artist.aliases || [])].some(name => compactSearchKey(name) === compactSearchKey(query))));
-    if (hits.coverage && (hasArtist || category !== 'all' && category !== 'artist')) return show(state, hits);
     show(state, hits, undefined, undefined, true);
     if (!submit) {
       await new Promise(resolve => setTimeout(resolve, 350));
@@ -100,6 +99,14 @@ export function createSearchSession(onResults, countSavedPlaylists) {
     try {
       const remote = await request(query, key);
       show(state, local(query, category), remote);
+      if (active===state && !hits.bestArtist && !hits.bestTrack && !remote.artists.length &&
+          !remote.songs.tracks.length && ['all','artist'].includes(category)) {
+        const response=await fetch('/api/artist-aliases?'+new URLSearchParams({q:query}),{signal:AbortSignal.timeout(6000)});
+        if (response.ok && active===state) {
+          const enriched=remember(query,key,{...remote,artists:await response.json()});
+          show(state,local(query,category),enriched);
+        }
+      }
     } catch (error) {
       show(state, hits, undefined, error.status === 429 ? 'limited' : 'unavailable');
     }

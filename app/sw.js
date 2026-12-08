@@ -1,8 +1,9 @@
-const CACHE_NAME = 'alpha-music-v14';
+const CACHE_NAME = 'alpha-music-v15.1';
 
 const APP_SHELL = [
   './',
   './index.html',
+  './official-player.js',
   './aymmora-logo.webp',
   './vendor-ui.css',
   './vendor-ui.js',

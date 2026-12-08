@@ -51,7 +51,22 @@ export class LocalCatalog {
   #addArtist(value) {
     const id = value.artistId || artistIdentity(value.id);
     const prior = this.#artists.get(id);
-    if (prior) return prior;
+    if (prior) {
+      Object.assign(prior.externalIds,value.externalIds || {});
+      const added=(value.aliases || []).filter(a=>!prior.aliases?.includes(a));
+      prior.aliases=[...new Set([...(prior.aliases || []),...added])];
+      this.#index(id,'artist',prior);
+      return prior;
+    }
+    if (value.externalIds?.youtube) {
+      const linked = [...this.#artists.values()].filter(a => a.externalIds.youtube === value.externalIds.youtube ||
+        (a.externalIds.albumaty && a.aliases?.some(alias => compactSearchKey(alias) === compactSearchKey(value.title))));
+      if (linked.length === 1 && (!linked[0].externalIds.youtube || linked[0].externalIds.youtube === value.externalIds.youtube)) {
+        linked[0].externalIds.youtube = value.externalIds.youtube;
+        this.#artists.set(id,linked[0]);
+        return linked[0];
+      }
+    }
     const externalIds = value.externalIds || { albumaty: value.id };
     const title = externalIds.albumaty ? value.title.replace(/^[اأإ]غان[يى]\s+/u, '') : value.title;
     const artist = { ...value, title, artistId: id, externalIds };
@@ -99,6 +114,20 @@ export class LocalCatalog {
     if (artist && directory.artworkUrl) artist.artworkUrl ||= directory.artworkUrl;
     const tracks = directory.tracks.map((track) => this.#addTrack(track, artist));
     this.#directories.set(id, { ...directory, tracks });
+  }
+
+  intent(query) {
+    const phrase = searchKey(query).replace(/^اغنيه +/u,'');
+    let best;
+    for (const artist of new Set(this.#artists.values())) {
+      for (const alias of names(artist)) {
+        const padded = ' '+phrase+' ';
+        if (padded.includes(' '+alias+' ') && (!best || alias.length > best.length)) {
+          best = {artist, length:alias.length, title:padded.replace(' '+alias+' ',' ').trim()};
+        }
+      }
+    }
+    return best;
   }
 
   artist(id) {

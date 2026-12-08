@@ -9,7 +9,7 @@ const overlap = (left, right) => left.some((key) => right.includes(key));
 export function recordingVersion(track) {
   const titleVersion = versionedQuery(track.title).variant;
   const albumQualifier = /\([^()]+\)\s*$/.exec(track.album || '')?.[0];
-  const albumVersion = albumQualifier ? versionedQuery(albumQualifier).variant : '';
+  const albumVersion = versionedQuery(albumQualifier || track.album || '').variant;
   const versions = [track.variant, titleVersion, albumVersion].filter(Boolean).join(' ').split(' ');
   return [...new Set(versions)].sort().join(' ');
 }
@@ -20,7 +20,7 @@ export function durationMatches(left, right) {
 }
 
 export function matchCatalogRecording(candidate, recordings, findArtist) {
-  if (!candidate.verifiedIsrc && (!candidate.artist || !candidate.duration)) return undefined;
+  if (!candidate.verifiedIsrc && !candidate.artist) return undefined;
   const matches = [];
   for (const track of recordings) {
     if (recordingVersion(candidate) !== recordingVersion(track)) continue;
@@ -28,7 +28,7 @@ export function matchCatalogRecording(candidate, recordings, findArtist) {
       if (candidate.verifiedIsrc === track.verifiedIsrc) return track;
       continue;
     }
-    if (!durationMatches(candidate.duration, track.duration) || !overlap(titles(candidate), titles(track))) continue;
+    if (!overlap(titles(candidate), titles(track))) continue;
     if (candidate.artistId && track.artistId && candidate.artistId !== track.artistId) continue;
     if (overlap(credits(candidate, findArtist(candidate.artistId)), credits(track, findArtist(track.artistId)))) {
       matches.push(track);
@@ -45,6 +45,5 @@ export function verifyRecordingDetails(expected, details, artist) {
   if (!overlap(titles(expected), titles(details))) return false;
   const expectedCredits = credits(expected, artist);
   if (expectedCredits.length && !overlap(expectedCredits, credits(details))) return false;
-  if (!details.duration) return Boolean(expected.duration);
-  return !expected.duration || durationMatches(expected.duration, details.duration);
+  return true;
 }

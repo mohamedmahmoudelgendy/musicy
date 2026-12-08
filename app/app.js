@@ -114,7 +114,7 @@ async function saveLibraryAudio() {
   const { downloadRecording } = await import('./device.js');
   const tracks = [...state.likedTracks, ...state.playlists.flatMap(playlist => playlist.tracks)];
   for (const track of tracks) {
-    if (!['ytmusic','albumaty'].includes(track.sourceType) || savingAudio.has(track.id)) continue;
+    if (!['ytmusic','albumaty','mbcatalog'].includes(track.sourceType) || savingAudio.has(track.id)) continue;
     savingAudio.add(track.id);
     try { await downloadRecording(track); }
     catch { /* The library entry stays available for a later retry. */ }
@@ -214,7 +214,12 @@ async function init() {
 
 const quality=document.querySelector('#alphaQuality');
 quality.value=localStorage.getItem('alpha-quality') || 'normal';
-quality.onchange=()=>localStorage.setItem('alpha-quality',quality.value);
+quality.onchange=()=>{
+  localStorage.setItem('alpha-quality',quality.value);
+  if (state.currentIndex >= 0 && els.audioEl.currentSrc.includes('/api/youtube-audio/')) {
+    player.loadAndPlayIndex(state.currentIndex,!els.audioEl.paused,els.audioEl.currentTime);
+  }
+};
 const notice=document.querySelector('#alphaNotice');
 async function showDevice() {
   const {catalogStore}=await import('./catalog-store.js');

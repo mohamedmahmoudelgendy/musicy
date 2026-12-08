@@ -1,4 +1,5 @@
 """Alpha Music local web player. Bind only to the loopback interface."""
+import providers
 import functools
 import json
 import re
@@ -150,11 +151,15 @@ class Handler(SimpleHTTPRequestHandler):
                 valid=origin.scheme=='https' and (host=='cdn1.esm3.com' or host.endswith('.albumaty.com'))
                 if not valid or not re.fullmatch(r'[0-9]{1,10}',query.get('id',[''])[0]):
                     return self.send_data(400,{'error':'Unsupported audio source'})
-                with requests.get(link,stream=True,allow_redirects=False,timeout=20) as r:
-                    if r.status_code!=200:
+                headers={'Range': self.headers['Range']} if self.headers.get('Range') else {}
+                with requests.get(link,headers=headers,stream=True,allow_redirects=False,timeout=20) as r:
+                    if r.status_code not in (200,206):
                         return self.send_data(502,{'error':'Audio unavailable'})
                     size=r.headers.get('Content-Length','')
-                    self.send_response(200)
+                    self.send_response(r.status_code)
+                    for key in ('Content-Range','Accept-Ranges'):
+                        if key in r.headers: self.send_header(key,r.headers[key])
+                    self.send_header('Cache-Control','private, max-age=1800')
                     self.send_header('Content-Type','audio/mpeg')
                     if size.isdigit(): self.send_header('Content-Length',size)
                     self.end_headers()
@@ -163,6 +168,21 @@ class Handler(SimpleHTTPRequestHandler):
             all_songs=re.fullmatch(r'/api/global/songs/([\w-]{5,100})',path.path)
             if all_songs:
                 return self.send_data(200,discography(all_songs[1],max(0,int(query.get("offset",["0"])[0]))))
+            if path.path in ('/api/audius/artist','/api/audius/album'):
+                key=query['q'][0][:120]
+                if path.path.endswith('/album') and not re.fullmatch('[a-zA-Z0-9]+',key):
+                    return self.send_data(400,{'error':'Unknown album'})
+                return self.send_data(200,providers.audius_collection(key,path.path.endswith('/artist')))
+            mb=re.fullmatch(r'/api/mb/(artist|album)/([0-9a-f-]{36})',path.path)
+            if mb:
+                data=providers.metadata_album(mb[2]) if mb[1]=='album' else providers.metadata_releases(mb[2])
+                return self.send_data(200,data)
+            if path.path == '/api/artist-aliases':
+                return self.send_data(200,providers.find_artist(query['q'][0][:120]))
+            if path.path == '/api/identity':
+                return self.send_data(200, providers.identity(query.get('resource',[''])[0]))
+            if path.path == '/api/candidates':
+                return self.send_data(200, providers.candidates(query['provider'][0],query['title'][0][:160],query['artist'][0][:160]))
             if path.path=='/api/global/search':
                 return self.send_data(200,search(query['q'][0][:120]))
             match=re.fullmatch(r'/api/global/(artist|album)/([\w-]{5,100})',path.path)

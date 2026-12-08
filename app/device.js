@@ -9,27 +9,35 @@ export async function downloadRecording(track) {
   const details=await resolveRecording(track,signal);
   if(details.blob) return;
   const probe=new Audio();
-  let source;
-  let duration;
+  details.forDownload = true;
+  const catalog=await loadLocalCatalog();
+  const id=catalog.recording(track.id)?.recordingId || track.recordingId || 'recording:'+track.id;
   try {
-    const direct = details.sources?.length === 1 && details.sources[0].url.startsWith('/api/youtube-audio/');
-    source = direct ? details.sources[0] : await chooseRecordingAudio(probe, details, signal);
-    duration = details.duration || source.duration || probe.duration;
-  }
-  finally { if(source?.objectUrl) URL.revokeObjectURL(source.objectUrl); probe.removeAttribute('src'); probe.load(); }
-  const url = source.url.startsWith('/api/youtube-audio/') ? source.url : '/api/audio-file?'+new URLSearchParams({id:track.id.slice(9),url:source.url});
-  const blob = await listeningAudio(url, signal);
-  const localUrl=URL.createObjectURL(blob);
-  try {
-    await chooseRecordingAudio(probe,{duration,sources:[{url:localUrl}]},signal);
+    while (!signal.aborted) {
+      const source = await chooseRecordingAudio(probe, details, signal);
+      try {
+        const blob = await listeningAudio(source.downloadUrl || source.url, signal);
+        const url = URL.createObjectURL(blob);
+        try {
+          await chooseRecordingAudio(probe,{sources:[{url}]},signal);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        await catalogStore.saveFile(id,{title:track.title,artist:track.artist,sourceLabel:source.label,blob,local:true});
+        return;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error.name === 'QuotaExceededError') throw error;
+        console.warn('Offline save failed',source.label,error.name);
+      } finally {
+        if (source.objectUrl) URL.revokeObjectURL(source.objectUrl);
+      }
+    }
+    signal.throwIfAborted();
   } finally {
     probe.removeAttribute('src');
     probe.load();
-    URL.revokeObjectURL(localUrl);
   }
-  const catalog=await loadLocalCatalog();
-  const id=catalog.recording(track.id)?.recordingId || track.recordingId || 'recording:'+track.id;
-  await catalogStore.saveFile(id,{title:track.title,artist:track.artist,sourceLabel:source.label,blob,local:true});
 }
 export async function importFile(file) {
   const {parseBlob}=await import('./catalog-audio-tags.js');

@@ -1,5 +1,5 @@
 import { cachedListeningAudio } from './listening-cache.js';
-import { durationMatches } from './recording-match.js';
+
 
 function metadata(audio, signal) {
   if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) return Promise.resolve(audio.duration);
@@ -22,7 +22,12 @@ function metadata(audio, signal) {
 }
 
 export async function chooseRecordingAudio(audio, details, signal) {
-  for (const source of details.sources) {
+  const iterator = details.iterator ||= (details.sources[Symbol.asyncIterator]?.() || details.sources[Symbol.iterator]());
+  while (true) {
+    signal.throwIfAborted();
+    const {value: source, done} = await iterator.next();
+    if (done) break;
+    if (details.forDownload && source.downloadable === false) continue;
     signal.throwIfAborted();
     let objectUrl;
     try {
@@ -32,24 +37,22 @@ export async function chooseRecordingAudio(audio, details, signal) {
       audio.src = objectUrl || source.url;
       audio.load();
       const duration = await metadata(audio, signal);
-      const expected = details.duration || source.duration;
-      if (Number.isFinite(duration) && duration > 0 && (!expected || durationMatches(duration, expected))) {
+      if (duration > 0) {
         const selected = { ...source, objectUrl };
         objectUrl = undefined;
         return selected;
       }
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
+      console.warn('Audio metadata unavailable',source.label,error.name);
     } finally {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     }
   }
   audio.removeAttribute('src');
-  throw new Error('No source matched the recorded duration');
+  throw new Error('No playable full recording was available');
 }
 
 export function nextRecordingSources(details, source) {
-  if (!source) return undefined;
-  const sources = details.sources.slice(details.sources.findIndex(candidate => candidate.url === source.url) + 1);
-  return sources.length || details.youtube ? { ...details, sources } : undefined;
+  return source && details.iterator ? details : undefined;
 }

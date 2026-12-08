@@ -1,7 +1,7 @@
 import { catalogStore } from './catalog-store.js';
-import { apiOrigin, isAlbumatyTrack, loadAlbumatyTrack } from './catalog.js';
+import { isAlbumatyTrack } from './catalog.js';
 import { loadLocalCatalog } from './local-catalog.js';
-import { recordingVersion, verifyRecordingDetails } from './recording-match.js';
+import { recordingVersion } from './recording-match.js';
 import { recordingMatchKey } from './search-keys.js';
 import { el } from './ui-elements.js';
 
@@ -49,15 +49,7 @@ export async function saveOfflineAudio(track, file) {
       !titles.includes(recordingMatchKey(common.title)) || !artists.includes(recordingMatchKey(common.artist))) {
     throw new Error('The file tags must match this song and artist.');
   }
-  let expectedDuration = recording.duration || track.duration;
-  if (!expectedDuration && isAlbumatyTrack(track) && navigator.onLine) {
-    const metadata = await loadAlbumatyTrack(track.id, AbortSignal.timeout(8000)).catch(() => null);
-    expectedDuration = metadata?.duration;
-  }
-  if (!expectedDuration) throw new Error('The catalog has no verified duration for this recording.');
-  if (!format.duration || !format.codec || Math.abs(format.duration - expectedDuration) > 10) {
-    throw new Error('The file duration or audio format does not match.');
-  }
+  if (!format.codec) throw Error('Unsupported audio format');
   const bytes = await file.arrayBuffer();
   const id = recording.recordingId || `recording:${track.id}`;
   await catalogStore.saveFile(id, { title: track.title, artist: track.artist,
@@ -68,25 +60,68 @@ export async function resolveRecording(track, signal) {
   const catalog = await loadLocalCatalog().catch(() => null);
   const indexed = catalog?.recording(track.id);
   const id = indexed?.recordingId || track.recordingId || `recording:${track.id}`;
-  const stored = await catalogStore.file(id).catch(() => null);
+  let stored;
+  for (const key of new Set([id,track.recordingId,'recording:'+track.id].filter(Boolean))) {
+    stored=await catalogStore.file(key).catch(()=>null);
+    if (stored) break;
+  }
   signal.throwIfAborted();
   if (stored) return stored;
-  const audioSource = id => ({
-    url: '/api/youtube-audio/'+id+'?quality='+ (localStorage.getItem('alpha-quality') || 'normal'),
-    label:'YouTube Music'
-  });
-  if (track.sourceType === 'ytmusic' && /^yt-[\w-]{11}$/.test(track.id))
-    return {duration:track.duration,sources:[audioSource(track.id.slice(3))]};
-  const expected = indexed || track;
-  const params = new URLSearchParams({ id });
-  if (isAlbumatyTrack(expected)) params.set('albumaty', expected.id.slice('albumaty-'.length));
-  const response = await fetch(`${apiOrigin}/api/recordings?${params}`, { signal, credentials: 'omit' });
-  if (!response.ok) throw new Error('Recording temporarily unavailable');
-  const details = await response.json();
-  if (!verifyRecordingDetails(expected, details, catalog?.artist(expected.artistId))) {
-    throw new Error('No playback source matched this recording');
+  return {sources: candidates(track, indexed, catalog?.artist(track.artistId), signal)};
+}
+
+async function* candidates(track, indexed, artist, signal) {
+  const seen = new Set();
+  const quality = localStorage.getItem('alpha-quality') || 'normal';
+  const youtube = id => ({url:'/api/youtube-audio/'+id+'?quality='+quality,label:'YouTube Music'});
+  const names = [track.artist,artist?.title,...(artist?.aliases || [])].filter(Boolean);
+  const titles = [track.title,...(indexed?.aliases || [])].filter(Boolean);
+  const key = value => recordingMatchKey(value || '').replace(/[^\p{L}\p{N}]/gu,'');
+  const match = row => titles.some(t=>key(t)===key(row.title)) && names.some(n=>key(n)===key(row.artist))
+    && recordingVersion(row)===recordingVersion(track);
+  const fresh = source => source.url && !seen.has(source.url) && seen.add(source.url);
+  if (recordingVersion(track).includes('preview')) return;
+  if (/^yt-[\w-]{11}$/.test(track.id)) {
+    const primary = youtube(track.id.slice(3));
+    seen.add(primary.url);
+    yield primary;
   }
-  if (/^[\w-]{11}$/.test(details.youtube || '')) details.sources = [...(details.sources || []),audioSource(details.youtube)];
-  delete details.youtube;
-  return expected.duration ? { ...details, duration: expected.duration } : details;
+  async function json(path) {
+    try {
+      const r = await fetch(path,{signal:AbortSignal.any([signal,AbortSignal.timeout(8000)])});
+      if (!r.ok) { console.warn('Recording lookup failed',path.split('?')[0],r.status); return null; }
+      return await r.json();
+    } catch { signal.throwIfAborted(); return null; }
+  }
+  const query = new URLSearchParams({q:track.artist+' '+track.title});
+  const found = await json('/api/global/search?'+query);
+  const rows = (found?.songs?.tracks || []).filter(match);
+  rows.sort((a,b)=>Number(b.album===track.album)-Number(a.album===track.album));
+  for (const row of rows) {
+    const source = youtube(row.videoId);
+    if (fresh(source)) yield source;
+  }
+  for (const provider of ['audius','regional','soundcloud']) {
+    signal.throwIfAborted();
+    if (provider==='audius' && track.sourceType==='audius' && track.playable!==false) {
+      const source={url:'https://api.audius.co/v1/tracks/'+track.id.slice(3)+'/stream',label:'Audius',downloadable:false};
+      if (fresh(source)) yield source;
+    }
+    if (provider==='regional' && (isAlbumatyTrack(track) || /\p{Script=Arabic}/u.test(names.join(' ')))) {
+      let id = isAlbumatyTrack(track) ? track.id.slice(9) : null;
+      if (!id) id = (await json('/api/albumaty/search?'+query))?.tracks?.find(match)?.id;
+      if (!id) continue;
+      const data = await json('/api/albumaty/tracks/'+id);
+      if (data?.url && match(data)) {
+        const source = {url:'/api/audio-file?'+new URLSearchParams({id,url:data.url}),
+          label:new URL(data.url).hostname.endsWith('esm3.com') ? 'Esm3' : 'Albumaty'};
+        if (fresh(source)) yield source;
+      }
+      continue;
+    }
+    const params = new URLSearchParams({provider:provider==='regional'?'jamendo':provider,title:track.title,artist:track.artist});
+    for (const row of await json('/api/candidates?'+params) || []) {
+      if (match(row) && fresh(row)) yield row;
+    }
+  }
 }
