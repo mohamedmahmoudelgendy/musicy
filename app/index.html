@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en" class="wa-dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0e0c" />
+  <meta name="description" content="Search and play music with Alpha Music, save playlists, and manage your queue." />
+  <title>Alpha Music | Web 14</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./vendor-ui.css" />
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./home-styles.css" />
+  <link rel="stylesheet" href="./track-styles.css" />
+  <link rel="stylesheet" href="./search-styles.css" />
+  <link rel="stylesheet" href="./library-styles.css" />
+  <link rel="stylesheet" href="./queue-styles.css" />
+  <link rel="stylesheet" href="./player-styles.css" />
+  <link rel="stylesheet" href="./dialog-styles.css" />
+  <link rel="stylesheet" href="./shell-styles.css" />
+  <link rel="stylesheet" href="./mobile-styles.css" />
+  <link rel="stylesheet" href="./mobile-player-styles.css" />
+  <link rel="stylesheet" href="./context-menu-styles.css" />
+<link rel="stylesheet" href="./alpha.css" /></head>
+<body>
+  <div class="app-shell" data-view="home">
+    <a class="skip-link" href="#mainStage">Skip to content</a>
+    <header class="app-header">
+      <button type="button" class="app-brand" id="brandHomeBtn" aria-label="Alpha Music Home">
+        <span class="alpha-wordmark"><b>Î±</b> Alpha Music</span>
+      </button>
+      <form id="searchForm" class="search-form global-search" role="search" autocomplete="off">
+        <input type="search" name="q" id="searchInput" class="search-input" maxlength="120"
+          placeholder="Songs, artists, albumsâ€¦" aria-label="Search Alpha Music" dir="auto" />
+        <button type="submit" class="btn btn-primary icon-action search-submit" id="searchSubmitBtn" data-icon="search" aria-label="Search" title="Search"></button>
+      </form>
+      <div class="app-header-actions">
+        <label class="alpha-quality">Audio quality <select id="alphaQuality"><option value="low">Data saver</option><option value="normal">Balanced</option><option value="high">Highest available</option></select></label>
+        <div class="header-desktop-actions"><wa-button class="icon-action" size="small" pill id="installPwaBtn" title="Install Alpha Music"><span data-icon="download"></span><span class="visually-hidden">Install Alpha Music</span></wa-button></div>
+        <div class="header-compact-actions"><wa-button class="icon-action" size="small" pill id="mobileInstallBtn" title="Install Alpha Music"><span data-icon="download"></span><span class="visually-hidden">Install Alpha Music</span></wa-button></div>
+      </div>
+    </header>
+    <!-- Main 3-Pane Body -->
+    <div class="app-body">
+      <!-- Desktop Sidebar -->
+      <aside class="sidebar" aria-label="Primary Navigation">
+        <nav class="nav-list" aria-label="Sections">
+          <button type="button" class="nav-item active" data-nav="home" id="navHome" aria-current="page">
+            <span class="nav-icon" data-icon="home"></span>
+            <span>Home</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="search" id="navSearch">
+            <span class="nav-icon" data-icon="search"></span>
+            <span>Search</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="library" id="navLibrary">
+            <span class="nav-icon" data-icon="library"></span>
+            <span>Your Library</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="liked" id="navLiked">
+            <span class="nav-icon heart-tint" data-icon="heart"></span>
+            <span>Liked Songs</span>
+            <span class="count-pill" id="sidebarLikedCount">0</span>
+          </button>
+          <button type="button" class="nav-item nav-queue" data-nav="queue" id="navQueue">
+            <span class="nav-icon" data-icon="queue"></span><span>Queue</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-playlists-head">
+          <span>Playlists</span>
+          <wa-button class="icon-action" size="small" pill id="sidebarNewPlaylistBtn" title="New playlist"><span data-icon="plus"></span><span class="visually-hidden">New playlist</span></wa-button>
+        </div>
+        <div class="sidebar-playlists" id="sidebarPlaylists"></div>
+      </aside>
+
+      <!-- Center Main Stage -->
+      <main class="main-stage" id="mainStage" tabindex="-1">
+
+        <!-- HOME VIEW -->
+        <section class="view-panel active" id="viewHome" data-view-panel="home">
+          <section class="mobile-home-shortcuts" aria-labelledby="mobileShortcutsHeading">
+            <div class="section-head"><h1 id="mobileShortcutsHeading">Home</h1><button type="button" id="heroGoSearchBtn" class="btn btn-secondary">Find music</button></div>
+            <div id="mobileHomeTiles" class="mobile-home-tiles"></div>
+          </section>
+<section id="alphaMixes" class="section-block"></section>
+          <div class="section-block" id="recentSection" hidden>
+            <div class="section-head">
+              <div>
+                <h2>Recently Played</h2>
+              </div>
+            </div>
+            <div class="card-grid" id="homeRecentGrid"></div>
+          </div>
+
+        </section>
+
+        <!-- SEARCH VIEW -->
+        <section class="view-panel" id="viewSearch" data-view-panel="search">
+          <div class="search-header" id="searchHeader">
+            <div class="search-heading">
+              <h1>Search</h1>
+              <span id="searchStatus" class="search-status" role="status"></span>
+            </div>
+          </div>
+          <div class="track-list" id="searchResultsList"></div>
+          <button type="button" class="btn btn-secondary btn-sm search-more" id="searchMoreBtn" hidden><span data-icon="more"></span>Show more results</button>
+        </section>
+
+        <!-- YOUR LIBRARY VIEW -->
+        <section class="view-panel" id="viewLibrary" data-view-panel="library">
+          <div class="section-head library-top">
+            <h1>Your Library</h1>
+            <div class="library-top-actions">
+              <wa-button class="icon-action" variant="brand" appearance="filled" size="small" pill id="libNewPlaylistBtn" title="New playlist"><span data-icon="plus"></span><span class="visually-hidden">New playlist</span></wa-button>
+            </div>
+          </div>
+
+          <div class="section-block"><label class="btn btn-secondary">Import audio<input hidden id="alphaImport" type="file" accept="audio/*,.flac,.opus" multiple></label><span role="status" id="alphaNotice"></span><div id="alphaDevice"></div></div>
+          <div class="pill-tabs" role="group" aria-label="Library views">
+            <button type="button" class="pill-tab active" data-libtab="playlists" id="libTabPlaylists" aria-pressed="true" aria-controls="libPanelPlaylists">Playlists</button>
+            <button type="button" class="pill-tab" data-libtab="liked" id="libTabLiked" aria-pressed="false" aria-controls="libPanelLiked">Liked Songs</button>
+          </div>
+
+          <div id="libPanelPlaylists" class="lib-panel">
+            <div class="card-grid" id="libraryPlaylistsGrid"></div>
+          </div>
+
+          <div id="libPanelLiked" class="lib-panel" hidden>
+            <div class="collection-banner">
+              <div>
+                <h2>Liked Songs</h2>
+                <p id="libLikedSummary">0 liked songs</p>
+              </div>
+              <button type="button" class="btn btn-primary icon-action" id="playAllLikedLibBtn" data-icon="play" data-filled aria-label="Play liked songs" title="Play liked songs"></button>
+            </div>
+            <div class="track-list" id="libraryLikedList"></div>
+          </div>
+
+        </section>
+
+        <!-- LIKED SONGS VIEW -->
+        <section class="view-panel" id="viewLiked" data-view-panel="liked">
+          <div class="collection-banner liked-banner">
+            <div class="collection-art liked-art" data-icon="heart" data-filled></div>
+            <div class="collection-copy">
+              <span class="hero-kicker">Collection</span>
+              <h1>Liked Songs</h1>
+              <p id="likedViewSummary">0 songs â€¢ Saved locally</p>
+              <div class="hero-actions">
+                <button type="button" class="btn btn-primary icon-action" id="playAllLikedBtn" data-icon="play" data-filled aria-label="Play liked songs" title="Play liked songs"></button>
+                <button type="button" class="btn btn-secondary icon-action" id="queueAllLikedBtn" data-icon="queue-add" aria-label="Add liked songs to queue" title="Add liked songs to queue"></button>
+              </div>
+            </div>
+          </div>
+          <div class="track-list" id="likedSongsList"></div>
+        </section>
+
+        <!-- PLAYLIST DETAIL VIEW -->
+        <section class="view-panel" id="viewPlaylist" data-view-panel="playlist">
+          <div class="collection-banner">
+            <div class="collection-art playlist-art" id="playlistViewArt" data-icon="music"></div>
+            <div class="collection-copy">
+              <span class="hero-kicker">Playlist</span>
+              <h1 id="playlistViewTitle">Playlist</h1>
+              <p id="playlistViewSummary">0 songs</p>
+              <div class="hero-actions">
+                <button type="button" class="btn btn-primary icon-action" id="playPlaylistBtn" data-icon="play" data-filled aria-label="Play playlist" title="Play playlist"></button>
+                <button type="button" class="btn btn-secondary icon-action" id="queuePlaylistBtn" data-icon="queue-add" aria-label="Add playlist to queue" title="Add playlist to queue"></button>
+                <button type="button" class="icon-btn icon-action" id="renamePlaylistBtn" data-icon="edit" aria-label="Rename playlist" title="Rename playlist"></button>
+                <button type="button" class="icon-btn icon-action" id="deletePlaylistBtn" data-icon="trash" aria-label="Delete playlist" title="Delete playlist"></button>
+              </div>
+            </div>
+          </div>
+          <div class="track-list" id="playlistTracksList"></div>
+        </section>
+
+        <!-- QUEUE VIEW (shown in main stage on mobile when Queue tab is active) -->
+        <section class="view-panel" id="viewMobileQueue" data-view-panel="queue">
+          <div class="section-head">
+            <div>
+              <h1>Play Queue</h1>
+              <p class="section-sub">Saved locally across reloads</p>
+            </div>
+            <div class="queue-head-btns">
+              <button type="button" class="icon-btn icon-action" id="mobileShuffleBtn" data-icon="shuffle" aria-label="Shuffle queue" title="Shuffle queue"></button>
+              <button type="button" class="icon-btn icon-action" id="mobileClearBtn" data-icon="clear-queue" aria-label="Clear queue" title="Clear queue"></button>
+            </div>
+          </div>
+          <div class="queue-list" id="mobileQueueList"></div>
+        </section>
+      </main>
+
+      <!-- Desktop Right Queue Panel -->
+      <aside class="queue-sidebar" id="queueSidebar" aria-label="Now playing and queue">
+        <section class="now-playing" aria-labelledby="nowPlayingHeading">
+          <h2 id="nowPlayingHeading">Now playing</h2>
+          <div class="now-playing-art" id="nowPlayingArt" aria-hidden="true"></div>
+          <p class="now-playing-title" id="nowPlayingTitle" dir="auto">Nothing playing</p>
+          <p class="now-playing-artist" id="nowPlayingArtist" dir="auto" hidden></p>
+          <span id="nowPlayingSource" class="source-badge" hidden></span>
+        </section>
+        <div class="queue-sidebar-head">
+          <div>
+            <h2>Queue <span class="queue-count" id="queueCountLabel">(0)</span></h2>
+          </div>
+          <div class="queue-head-btns">
+            <button type="button" class="icon-btn icon-action" id="shuffleQueueBtn" data-icon="shuffle" aria-label="Shuffle queue" title="Shuffle queue"></button>
+            <button type="button" class="icon-btn icon-action" id="clearQueueBtn" data-icon="clear-queue" aria-label="Clear queue" title="Clear queue"></button>
+          </div>
+        </div>
+        <div class="queue-list" id="desktopQueueList"></div>
+      </aside>
+    </div>
+
+    <template id="playerShellMount"></template>
+  </div>
+
+  <!-- Add to Playlist Dialog -->
+  <dialog id="playlistPickerDialog" class="modal-dialog">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Add to Playlist</h3>
+        <button type="button" class="icon-btn" id="closePlaylistPickerBtn" aria-label="Close" data-icon="close"></button>
+      </div>
+      <p class="modal-sub" id="pickerTrackLabel"></p>
+      <div class="picker-list" id="pickerPlaylistList"></div>
+      <form id="pickerNewPlaylistForm" class="picker-new-form" autocomplete="off">
+        <input type="text" id="pickerNewNameInput" class="search-input" maxlength="120" placeholder="Or create a new playlist..." aria-label="New playlist name" />
+        <button type="submit" class="btn btn-primary btn-sm">Create &amp; Add</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Create / Rename Playlist Dialog -->
+  <dialog id="createPlaylistDialog" class="modal-dialog">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="createPlaylistTitle">New Playlist</h3>
+        <button type="button" class="icon-btn" id="closeCreatePlaylistBtn" aria-label="Close" data-icon="close"></button>
+      </div>
+      <form id="createPlaylistForm" class="picker-new-form" autocomplete="off">
+        <input type="text" id="createPlaylistNameInput" class="search-input" maxlength="120" placeholder="Playlist name..." aria-label="Playlist name" required />
+        <button type="submit" class="btn btn-primary btn-sm" id="createPlaylistSubmitBtn">Create</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Install App Dialog -->
+  <dialog id="installDialog" class="modal-dialog">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Install Alpha Music</h3>
+        <button type="button" class="icon-btn" id="closeInstallDialog" aria-label="Close" data-icon="close"></button>
+      </div>
+      <p class="modal-sub">
+        Install Alpha Music on Windows from the browser address bar, or on mobile from Add to Home Screen.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary btn-sm" id="confirmInstallDialog">Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <audio id="audioEl" preload="metadata"></audio>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

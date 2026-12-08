@@ -1,0 +1,214 @@
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: var(--shell-gap);
+  z-index: 40;
+  transform: translateY(calc(-100% - 16px));
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.app-header {
+  display: grid;
+  grid-template-areas: "brand search tools";
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--shell-gap);
+  flex: none;
+  padding: 13px var(--shell-gap);
+}
+
+.app-brand {
+  grid-area: brand;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-self: start;
+  min-height: 44px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.brand-mark {
+  position: relative;
+  overflow: hidden;
+  width: 134px;
+  height: 32px;
+  mix-blend-mode: screen;
+}
+
+.brand-mark img {
+  position: absolute;
+  width: 124%;
+  height: auto;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+}
+
+.app-header .global-search {
+  grid-area: search;
+  width: min(100%, 44rem);
+  min-width: 0;
+  min-height: 48px;
+  border-radius: 24px;
+  background: var(--bg-surface);
+}
+
+.app-header-actions,
+.header-desktop-actions,
+.header-compact-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.app-header-actions {
+  grid-area: tools;
+  justify-self: end;
+}
+
+.app-header-actions .account-button {
+  border-radius: 999px;
+}
+
+wa-button {
+  --wa-font-family-body: var(--font-sans);
+  --wa-focus-ring-color: var(--accent-hover);
+}
+
+wa-button::part(base) {
+  min-height: 38px;
+  padding-inline: 12px;
+  border-color: var(--border);
+  background: var(--bg-surface);
+  color: var(--text-main);
+}
+
+wa-button::part(base):hover {
+  background: var(--bg-hover);
+}
+
+wa-button[variant="brand"]::part(base) {
+  background: var(--primary);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+wa-button[variant="brand"]::part(base):hover {
+  background: var(--primary-hover);
+}
+
+wa-button.icon-action::part(base) {
+  padding: 0;
+}
+
+.header-compact-actions {
+  display: none;
+}
+
+.now-playing {
+  flex: none;
+  display: grid;
+  gap: 9px;
+  padding-bottom: 19px;
+  border-bottom: 1px solid var(--border);
+}
+
+.now-playing h2,
+.queue-sidebar-head h2 {
+  margin: 0;
+  font: 700 1.03rem/1.2 var(--font-display);
+}
+
+.now-playing-art {
+  position: relative;
+  overflow: hidden;
+  width: min(100%, clamp(124px, 29vh, 264px));
+  aspect-ratio: 1;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background:
+    radial-gradient(circle at 72% 46%, var(--accent) 0 4%, #163726 4.5% 9%, transparent 9.5%),
+    repeating-radial-gradient(circle at 72% 46%, #283c30 0 1px, #18241f 2px 5px);
+}
+
+.now-playing-title {
+  margin: 1px 0 0;
+  font: 700 clamp(1.1rem, 1.5vw, 1.48rem)/1.2 var(--font-display);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.now-playing-artist {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.queue-sidebar .queue-list {
+  min-height: 120px;
+}
+
+.app-shell[data-view="queue"] .queue-sidebar-head,
+.app-shell[data-view="queue"] #desktopQueueList {
+  display: none;
+}
+
+.search-header h1,
+.section-head h1,
+.collection-copy h1 {
+  font: 740 clamp(1.7rem, 3.1vw, 2.6rem)/1.08 var(--font-display);
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+
+.search-filters .search-filter {
+  border-radius: 999px;
+}
+
+.search-result-heading {
+  font-family: var(--font-display);
+}
+
+:is(button, a, input, select):focus-visible {
+  outline: 2px solid var(--accent-hover);
+  outline-offset: 3px;
+}
+
+.main-stage:focus-visible,
+.search-form:focus-within {
+  outline: 2px solid var(--accent-hover);
+  outline-offset: -2px;
+}
+
+.global-search .search-input:focus-visible {
+  outline: none;
+}
+
+:is(button, a, .btn) {
+  touch-action: manipulation;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eq-bars.playing span {
+    animation: none;
+  }
+
+  .app-shell :is(button, a, .track-row, .media-card) {
+    transition: none;
+  }
+}

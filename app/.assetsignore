@@ -1,0 +1,5 @@
+/.assetsignore
+/*.py
+/__pycache__/
+/mechanics.json
+/shots/

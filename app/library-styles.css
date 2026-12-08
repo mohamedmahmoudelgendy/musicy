@@ -1,0 +1,120 @@
+/* Library & Collections */
+.library-top h1 {
+  font-size: 1.45rem;
+}
+
+.library-top-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pill-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.pill-tab {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.pill-tab.active {
+  background: var(--text-main);
+  color: var(--bg-root);
+  border-color: var(--text-main);
+}
+
+.collection-banner {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  background: linear-gradient(135deg, var(--accent-soft), var(--bg-surface));
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 18px;
+}
+
+.liked-banner {
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.2), var(--bg-surface));
+}
+
+.collection-art {
+  width: 84px;
+  height: 84px;
+  border-radius: var(--radius-md);
+  display: grid;
+  place-items: center;
+  font-size: 2rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.liked-art {
+  background: linear-gradient(135deg, #f43f5e, #881337);
+  color: #fff;
+}
+
+.playlist-art {
+  background: linear-gradient(135deg, #38624b, #12271d);
+  color: #fff;
+  position: relative;
+  overflow: hidden;
+}
+
+.collection-thumbnail,
+.playlist-cover-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+}
+
+.collection-thumbnail {
+  position: relative;
+  overflow: hidden;
+  flex: none;
+  width: 2.75rem;
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover, #2b3446);
+}
+
+.artist-thumbnail {
+  border-radius: 50%;
+}
+
+.collection-thumbnail.sidebar-thumbnail {
+  width: 1.65rem;
+}
+
+.collection-thumbnail.selection-thumbnail {
+  width: clamp(3rem, 10vw, 4.5rem);
+}
+
+.playlist-cover-placeholder {
+  position: absolute;
+  inset: 0;
+  color: #fff;
+  font-size: 2.25rem;
+  opacity: 0.75;
+}
+
+.collection-copy h1 {
+  margin: 0 0 4px;
+  font-size: 1.45rem;
+}
+
+.collection-copy p {
+  margin: 0 0 12px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+

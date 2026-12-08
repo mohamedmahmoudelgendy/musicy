@@ -1,0 +1,5 @@
+ytmusicapi==1.12.4
+truststore==0.10.5
+requests>=2.32,<3
+
+yt-dlp==2026.12.6
