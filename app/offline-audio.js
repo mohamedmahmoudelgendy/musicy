@@ -1,3 +1,4 @@
+import { withTimeout } from './abort.js';
 import { catalogStore } from './catalog-store.js';
 import { isAlbumatyTrack } from './catalog.js';
 import { loadLocalCatalog } from './local-catalog.js';
@@ -88,7 +89,7 @@ async function* candidates(track, indexed, artist, signal) {
   }
   async function json(path) {
     try {
-      const r = await fetch(path,{signal:AbortSignal.any([signal,AbortSignal.timeout(8000)])});
+      const r = await fetch(path,{signal:withTimeout(signal, 8000)});
       if (!r.ok) { console.warn('Recording lookup failed',path.split('?')[0],r.status); return null; }
       return await r.json();
     } catch { signal.throwIfAborted(); return null; }
@@ -108,14 +109,30 @@ async function* candidates(track, indexed, artist, signal) {
       if (fresh(source)) yield source;
     }
     if (provider==='regional' && (isAlbumatyTrack(track) || /\p{Script=Arabic}/u.test(names.join(' ')))) {
-      let id = isAlbumatyTrack(track) ? track.id.slice(9) : null;
-      if (!id) id = (await json('/api/albumaty/search?'+query))?.tracks?.find(match)?.id;
-      if (!id) continue;
-      const data = await json('/api/albumaty/tracks/'+id);
-      if (data?.url && match(data)) {
-        const source = {url:'/api/audio-file?'+new URLSearchParams({id,url:data.url}),
-          label:new URL(data.url).hostname.endsWith('esm3.com') ? 'Esm3' : 'Albumaty'};
-        if (fresh(source)) yield source;
+      const ids = isAlbumatyTrack(track) ? [track.id.slice(9)] :
+        ((await json('/api/albumaty/search?'+query))?.tracks || [])
+          .filter(row => titles.some(title => key(title) === key(row.title)))
+          .slice(0,3).map(row => row.id);
+      const regional = [];
+      const matched = [];
+      for (const id of ids) {
+        const data = await json('/api/albumaty/tracks/'+id);
+        if (!data || (!isAlbumatyTrack(track) && !match(data))) continue;
+        matched.push(id);
+        const primary = data.url ? [{url:data.url,label:data.source || 'Albumaty'}] : [];
+        for (const entry of primary) {
+          regional.push({...entry,url:'/api/audio-file?'+new URLSearchParams({id,url:entry.url})});
+        }
+      }
+      regional.sort((a,b)=>Number(a.label==='Esm3')-Number(b.label==='Esm3'));
+      for (const source of regional) if (fresh(source)) yield source;
+      for (const id of matched) {
+        const alternatives = await json('/api/albumaty/sources/'+id);
+        for (const entry of alternatives || []) {
+          if (entry.label !== 'Esm3') continue;
+          const source = {...entry,url:'/api/audio-file?'+new URLSearchParams({id,url:entry.url})};
+          if (fresh(source)) yield source;
+        }
       }
       continue;
     }

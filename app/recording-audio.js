@@ -1,9 +1,10 @@
+import { withTimeout } from './abort.js';
 import { cachedListeningAudio } from './listening-cache.js';
 
 
 function metadata(audio, signal) {
   if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) return Promise.resolve(audio.duration);
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(22000)]);
+  const timeout = withTimeout(signal, 22000);
   return new Promise((resolve, reject) => {
     const loaded = () => finish(resolve, audio.duration);
     const failed = () => finish(reject, new Error('This source could not be decoded'));

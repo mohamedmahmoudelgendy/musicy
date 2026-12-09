@@ -1,6 +1,6 @@
 import { els } from './app-dom.js';
 import { state } from './app-state.js';
-import { isAlbumatyTrack } from './catalog.js';
+import { isCatalogTrack } from './catalog.js';
 import { makeId } from './ids.js';
 import { el } from './ui-elements.js';
 
@@ -9,7 +9,7 @@ export function createPlaylistDialogs({ player, setView, onCollectionsChanged })
   let createDialogMode = 'create';
 
   function openPlaylistPicker(track) {
-    if (!isAlbumatyTrack(track)) return;
+    if (!isCatalogTrack(track)) return;
     pickerTrack = { ...track };
     els.pickerTrackLabel.textContent = `${track.title} — ${track.artist}`;
     renderPickerPlaylists();

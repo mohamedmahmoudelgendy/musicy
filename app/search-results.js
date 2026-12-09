@@ -71,6 +71,6 @@ export function resultStatus(matches, pending) {
   if (matches.status === 'limited') return 'Online search limit reached. Try again shortly.';
   if (matches.status === 'unavailable') return count ? `${count} local results. Online search is unavailable.` : 'Online search is temporarily unavailable.';
   if (!navigator.onLine && !count) return 'No matching recordings in the offline catalog.';
-  if (matches.submitted && !matches.verified) return count ? 'No verified match. Showing local suggestions.' : 'No match found in Alpha Music.';
+  if (matches.submitted && !matches.verified) return count ? 'No verified match. Showing local suggestions.' : 'No match found in Musicy.';
   return count ? `${count} ${count === 1 ? 'result' : 'results'}` : 'Type a song or artist name.';
 }

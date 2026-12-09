@@ -1,6 +1,6 @@
 import { els } from './app-dom.js';
 import { persist, state } from './app-state.js';
-import { createAccountView } from './account-view.js';
+import { bindPreferences } from './preferences.js';
 import { isCatalogTrack } from './catalog.js';
 import { makeId } from './ids.js';
 import { renderMobileHome } from './mobile-home.js';
@@ -46,13 +46,6 @@ const playlistDialogs = createPlaylistDialogs({
   setView,
   onCollectionsChanged: saveCollections
 });
-const account = createAccountView({
-  onChange: () => {
-    renderAllCollections();
-    playerView.updateDeckLikeButton();
-  }
-});
-
 function openPlaylistPicker(track) {
   playlistDialogs.openPlaylistPicker(track);
 }
@@ -125,7 +118,6 @@ async function saveLibraryAudio() {
 function saveCollections() {
   saveLibraryAudio().catch(()=>{});
   persist();
-  account.sync();
   renderAllCollections();
   playerView.updateDeckLikeButton();
 }
@@ -212,14 +204,11 @@ async function init() {
   }
 }
 
-const quality=document.querySelector('#alphaQuality');
-quality.value=localStorage.getItem('alpha-quality') || 'normal';
-quality.onchange=()=>{
-  localStorage.setItem('alpha-quality',quality.value);
-  if (state.currentIndex >= 0 && els.audioEl.currentSrc.includes('/api/youtube-audio/')) {
-    player.loadAndPlayIndex(state.currentIndex,!els.audioEl.paused,els.audioEl.currentTime);
-  }
-};
+if (navigator.userAgent.includes('MusicyAndroid')) {
+  els.installPwaBtn.parentElement.hidden = true;
+  els.mobileInstallBtn.parentElement.hidden = true;
+}
+bindPreferences();
 const notice=document.querySelector('#alphaNotice');
 async function showDevice() {
   const {catalogStore}=await import('./catalog-store.js');

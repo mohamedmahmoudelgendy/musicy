@@ -1,3 +1,4 @@
+import { withTimeout } from './abort.js';
 import { els } from './app-dom.js';
 import { state } from './app-state.js';
 import { renderArtistPlaylists } from './artist-playlists.js';
@@ -65,7 +66,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
   }
 
   function signalFor(request) {
-    return AbortSignal.any([request.signal, AbortSignal.timeout(30000)]);
+    return withTimeout(request.signal, 30000);
   }
 
   function renderSearchResults() {

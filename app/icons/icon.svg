@@ -1,4 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <path fill="#0a0e0c" d="M0 0h512v512H0z"/>
-  <circle cx="256" cy="256" r="125" fill="none" stroke="#1ed760" stroke-width="78"/>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#29264e"/>
+      <stop offset="1" stop-color="#141528"/>
+    </linearGradient>
+    <linearGradient id="wave" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#d8e9ff"/>
+      <stop offset="1" stop-color="#a893fe"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#tile)"/>
+  <path d="M119 310v-60a28 28 0 0 1 51-16l50 73a20 20 0 0 0 33 0l58-84a28 28 0 0 1 51 16v71"
+        fill="none" stroke="url(#wave)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="367" cy="168" r="18" fill="#a6ece0"/>
 </svg>

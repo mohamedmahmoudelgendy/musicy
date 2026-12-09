@@ -1,14 +1,13 @@
-const CACHE_NAME = 'alpha-music-v15.1';
+const CACHE_NAME = 'alpha-music-v17.1';
 
 const APP_SHELL = [
   './',
-  './index.html',
+  './index.html', './preferences.js',
   './official-player.js',
-  './aymmora-logo.webp',
   './vendor-ui.css',
   './vendor-ui.js',
   './styles.css',
-  './app.js', './alpha.css', './discovery.js', './device.js', './listening-cache.js', './global-seed.json',
+  './abort.js', './app.js', './alpha.css', './discovery.js', './device.js', './listening-cache.js', './global-seed.json',
   './catalog.js',
   './catalog-index.json',
   './catalog-sqlite.js',
@@ -25,9 +24,6 @@ const APP_SHELL = [
   './recording-audio.js',
   './recording-match.js',
   './storage.js',
-  './account-library.js',
-  './account-view.js',
-  './account-dialog.js',
   './app-dom.js',
   './app-state.js',
   './artist-playlists.js',

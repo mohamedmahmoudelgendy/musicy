@@ -1,7 +1,5 @@
 import { phoneticKey, searchKey } from './search-keys.js';
-export const apiOrigin = ['http://127.0.0.1:41731', 'http://localhost:41731'].includes(location.origin)
-  ? location.origin.replace(/:41731$/, ':8787')
-  : '';
+const apiOrigin = '';
 
 const ALBUMATY_TRACK_ID = /^albumaty-(\d{1,10})$/;
 

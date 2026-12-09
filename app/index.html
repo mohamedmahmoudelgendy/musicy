@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0a0e0c" />
-  <meta name="description" content="Search and play music with Alpha Music, save playlists, and manage your queue." />
-  <title>Alpha Music | Web 15</title>
+  <meta name="theme-color" content="#10111c" />
+  <meta name="description" content="Search and play music with Musicy, save playlists, and manage your queue." />
+  <title>Musicy | Web 17</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
@@ -27,18 +27,20 @@
   <div class="app-shell" data-view="home">
     <a class="skip-link" href="#mainStage">Skip to content</a>
     <header class="app-header">
-      <button type="button" class="app-brand" id="brandHomeBtn" aria-label="Alpha Music Home">
-        <span class="alpha-wordmark"><b>Î±</b> Alpha Music</span>
+      <button type="button" class="app-brand" id="brandHomeBtn" aria-label="Musicy Home">
+        <img class="musicy-mark" src="./icons/icon.svg" width="38" height="38" alt="" />
+        <span class="alpha-wordmark">Musicy</span>
       </button>
       <form id="searchForm" class="search-form global-search" role="search" autocomplete="off">
         <input type="search" name="q" id="searchInput" class="search-input" maxlength="120"
-          placeholder="Songs, artists, albumsâ€¦" aria-label="Search Alpha Music" dir="auto" />
+          placeholder="Songs, artists, albums…" aria-label="Search Musicy" dir="auto" />
         <button type="submit" class="btn btn-primary icon-action search-submit" id="searchSubmitBtn" data-icon="search" aria-label="Search" title="Search"></button>
       </form>
       <div class="app-header-actions">
-        <label class="alpha-quality">Audio quality <select id="alphaQuality"><option value="low">Data saver</option><option value="normal">Balanced</option><option value="high">Highest available</option></select></label>
-        <div class="header-desktop-actions"><wa-button class="icon-action" size="small" pill id="installPwaBtn" title="Install Alpha Music"><span data-icon="download"></span><span class="visually-hidden">Install Alpha Music</span></wa-button></div>
-        <div class="header-compact-actions"><wa-button class="icon-action" size="small" pill id="mobileInstallBtn" title="Install Alpha Music"><span data-icon="download"></span><span class="visually-hidden">Install Alpha Music</span></wa-button></div>
+        <button class="btn btn-secondary" type="button" id="openAnalysis" disabled>Analysis</button>
+        <button class="btn btn-secondary" type="button" id="openSettings" disabled>Settings</button>
+        <div class="header-desktop-actions"><wa-button class="icon-action" size="small" pill id="installPwaBtn" title="Install Musicy"><span data-icon="download"></span><span class="visually-hidden">Install Musicy</span></wa-button></div>
+        <div class="header-compact-actions"><wa-button class="icon-action" size="small" pill id="mobileInstallBtn" title="Install Musicy"><span data-icon="download"></span><span class="visually-hidden">Install Musicy</span></wa-button></div>
       </div>
     </header>
     <!-- Main 3-Pane Body -->
@@ -81,10 +83,16 @@
         <!-- HOME VIEW -->
         <section class="view-panel active" id="viewHome" data-view-panel="home">
           <section class="mobile-home-shortcuts" aria-labelledby="mobileShortcutsHeading">
-            <div class="section-head"><h1 id="mobileShortcutsHeading">Home</h1><button type="button" id="heroGoSearchBtn" class="btn btn-secondary">Find music</button></div>
+            <div class="home-intro">
+              <div>
+                <h1 id="mobileShortcutsHeading">Find your sound</h1>
+                <button type="button" id="heroGoSearchBtn" class="btn btn-primary"><span data-icon="search"></span> Find music</button>
+              </div>
+              <div class="home-record" aria-hidden="true"></div>
+            </div>
             <div id="mobileHomeTiles" class="mobile-home-tiles"></div>
           </section>
-<section id="alphaMixes" class="section-block"></section>
+          <section id="alphaMixes" class="section-block"></section>
           <div class="section-block" id="recentSection" hidden>
             <div class="section-head">
               <div>
@@ -147,7 +155,7 @@
             <div class="collection-copy">
               <span class="hero-kicker">Collection</span>
               <h1>Liked Songs</h1>
-              <p id="likedViewSummary">0 songs â€¢ Saved locally</p>
+              <p id="likedViewSummary">0 songs • Saved locally</p>
               <div class="hero-actions">
                 <button type="button" class="btn btn-primary icon-action" id="playAllLikedBtn" data-icon="play" data-filled aria-label="Play liked songs" title="Play liked songs"></button>
                 <button type="button" class="btn btn-secondary icon-action" id="queueAllLikedBtn" data-icon="queue-add" aria-label="Add liked songs to queue" title="Add liked songs to queue"></button>
@@ -217,6 +225,27 @@
     <template id="playerShellMount"></template>
   </div>
 
+  <dialog class="modal-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
+    <div class="modal-card">
+      <div class="modal-head"><h2 id="settingsTitle">Settings</h2><form method="dialog"><button class="btn btn-secondary" aria-label="Close settings">Close</button></form></div>
+        <label class="alpha-quality">Audio quality <select id="alphaQuality"><option value="low">Data saver</option><option value="normal">Balanced</option><option value="high">Highest available</option></select></label>
+      <p>Applies to the next track. Musicy plays the available format when a source offers only one.</p>
+    </div>
+  </dialog>
+  <dialog class="modal-dialog" id="analysisDialog" aria-labelledby="analysisTitle">
+    <div class="modal-card">
+      <div class="modal-head"><h2 id="analysisTitle">Network usage</h2><form method="dialog"><button class="btn btn-secondary" aria-label="Close analysis">Close</button></form></div>
+      <dl class="usage-grid">
+        <div><dt>This session</dt><dd><output>0 MB</output></dd></div>
+        <div><dt>Today</dt><dd><output>0 MB</output></dd></div>
+        <div><dt>Last 7 days</dt><dd><output>0 MB</output></dd></div>
+        <div><dt>Last 30 days</dt><dd><output>0 MB</output></dd></div>
+      </dl>
+      <p>Estimated network transfers this browser can report. Some streams and cross-origin images may be missing. History stays on this device.</p>
+      <button class="btn btn-secondary" type="button" id="clearUsage">Clear usage history</button>
+    </div>
+  </dialog>
+
   <!-- Add to Playlist Dialog -->
   <dialog id="playlistPickerDialog" class="modal-dialog">
     <div class="modal-card">
@@ -251,11 +280,11 @@
   <dialog id="installDialog" class="modal-dialog">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Install Alpha Music</h3>
+        <h3>Install Musicy</h3>
         <button type="button" class="icon-btn" id="closeInstallDialog" aria-label="Close" data-icon="close"></button>
       </div>
       <p class="modal-sub">
-        Install Alpha Music on Windows from the browser address bar, or on mobile from Add to Home Screen.
+        Install Musicy on Windows from the browser address bar, or on mobile from Add to Home Screen.
       </p>
       <div class="modal-actions">
         <button type="button" class="btn btn-primary btn-sm" id="confirmInstallDialog">Done</button>

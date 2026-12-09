@@ -1,26 +1,26 @@
 {
-  "name": "Alpha Music — Music Player",
-  "short_name": "Alpha Music",
+  "name": "Musicy — Music Player",
+  "short_name": "Musicy",
   "description": "Search and play music, save playlists, and manage your queue.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0a0e0c",
-  "theme_color": "#0a0e0c",
+  "background_color": "#10111c",
+  "theme_color": "#10111c",
   "categories": ["music", "entertainment"],
   "icons": [
     {
       "src": "./icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "./icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "./icons/icon.svg",

@@ -1,12 +1,14 @@
-# Alpha Music
+# Musicy
 Windows local web player. Open START.cmd and visit http://127.0.0.1:41735.
 For a fresh Python 3.11+ installation: python -m venv .venv, then .venv\Scripts\python -m pip install -r requirements.txt.
 
-Aymmora supplies the Arabic SQLite catalog, artist aliases, album browser, playback validation, and library. The Arabic online adapter uses Aymmora's public Albumaty worker. English search and album browsing use ytmusicapi; the local Python server resolves available audio streams for playback inside the app. Source prioritization and storing complete files in IndexedDB are informed by Musicfy. Third-party sources may change availability. Guest library and files are stored in this browser profile.
+Aymmora supplies the Arabic SQLite catalog, artist aliases, album browser, playback validation, and library. The local Albumaty adapter ports the MIT-licensed Aymmora parsers and talks directly to Albumaty. English search and album browsing use ytmusicapi; the local Python server resolves available audio streams for playback inside the app. Source prioritization and storing complete files in IndexedDB are informed by Musicfy. Third-party sources may change availability. The library and files are stored in this browser profile.
 
 Open an artist to browse albums or search a recording by its title. The home page offers Arabic, global and mixed collections. Right-click an Arabic track to save available full audio offline. Use Import audio to add an existing file; its embedded tags become searchable.
 
 
-## Web 15 providers
+## Web 16 providers
 
-MusicBrainz supplies artist aliases and release metadata when available. Playback tries a saved local file, YouTube Music, Audius, a regional source, then SoundCloud. Arabic catalog lookup uses the Albumaty worker, which can return Esm3 audio links. Jamendo requires JAMENDO_CLIENT_ID and SoundCloud requires SOUNDCLOUD_ACCESS_TOKEN in the environment of the Python server. Configure these locally before starting the server. Unconfigured providers are skipped.
+MusicBrainz supplies artist aliases and release metadata when available. Playback tries a saved local file, YouTube Music, Audius, a regional source, then SoundCloud. The Esm3 backup retains the two explicit recording mappings from the original integration. Jamendo requires JAMENDO_CLIENT_ID and SoundCloud requires SOUNDCLOUD_ACCESS_TOKEN in the environment of the Python server. Configure these locally before starting the server. Unconfigured providers are skipped.
+
+Analysis reports browser-visible transfer sizes locally. Settings stores audio quality for the next track.

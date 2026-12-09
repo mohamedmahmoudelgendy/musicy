@@ -1,4 +1,5 @@
 """Alpha Music local web player. Bind only to the loopback interface."""
+import albumaty_provider
 import providers
 import functools
 import json
@@ -7,15 +8,17 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
-import truststore
-truststore.inject_into_ssl()
+import sys
+
+if sys.platform != 'android':
+    import truststore
+    truststore.inject_into_ssl()
 import requests
 from ytmusicapi import YTMusic
 from yt_dlp import YoutubeDL
 import time
 
 ROOT = Path(__file__).resolve().parent
-WORKER = 'https://sonora-albumaty.ayman-mogza206.workers.dev'
 POOL = ThreadPoolExecutor(max_workers=6)
 
 @functools.lru_cache(maxsize=150)
@@ -104,8 +107,9 @@ def discography(key, offset):
     return dict(tracks=list(tracks.values()), failures=failures, next=offset+12 if offset+12<len(directory["albums"]) else None)
 
 class Handler(SimpleHTTPRequestHandler):
-    def __init__(self,*args,**kwargs):
-        super().__init__(*args,directory=str(ROOT/'app'),**kwargs)
+    def __init__(self, *args, web_directory=None, **kwargs):
+        self.on_android = web_directory is not None
+        super().__init__(*args, directory=str(web_directory or ROOT / 'app'), **kwargs)
     def send_data(self,code,data,mime='application/json'):
         body=data if isinstance(data,bytes) else json.dumps(data,ensure_ascii=False).encode()
         self.send_response(code)
@@ -119,6 +123,9 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
+        if self.on_android and (self.headers.get('Host') != '127.0.0.1:41735'
+                                or self.headers.get('Sec-Fetch-Site') == 'cross-site'):
+            return self.send_data(403, {'error': 'Local app origin required'})
         path=urlsplit(self.path)
         if not path.path.startswith('/api/'):
             return super().do_GET()
@@ -146,11 +153,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             if path.path=='/api/audio-file':
                 link=query.get('url',[''])[0]
-                origin=urlsplit(link)
-                host=origin.hostname or ''
-                valid=origin.scheme=='https' and (host=='cdn1.esm3.com' or host.endswith('.albumaty.com'))
-                if not valid or not re.fullmatch(r'[0-9]{1,10}',query.get('id',[''])[0]):
+                track_id = query.get('id',[''])[0]
+                if not re.fullmatch(r'[0-9]{1,10}',track_id) or not albumaty_provider.source_url(link,audio=True):
                     return self.send_data(400,{'error':'Unsupported audio source'})
+                if link not in [row['url'] for row in albumaty_provider.audio_sources(track_id, include_backup=urlsplit(link).hostname=='cdn1.esm3.com')]:
+                    return self.send_data(404,{'error':'Audio source changed'})
                 headers={'Range': self.headers['Range']} if self.headers.get('Range') else {}
                 with requests.get(link,headers=headers,stream=True,allow_redirects=False,timeout=20) as r:
                     if r.status_code not in (200,206):
@@ -188,12 +195,30 @@ class Handler(SimpleHTTPRequestHandler):
             match=re.fullmatch(r'/api/global/(artist|album)/([\w-]{5,100})',path.path)
             if match:
                 return self.send_data(200,collection(*match.groups()))
-            if path.path.startswith('/api/albumaty/') or path.path=='/api/recordings':
-                r=requests.get(WORKER+self.path,timeout=13)
-                return self.send_data(r.status_code,r.content,r.headers.get('Content-Type','application/json'))
+            if path.path == '/api/albumaty/search':
+                return self.send_data(200,albumaty_provider.search(query.get('q',[''])[0][:120]))
+            match = re.fullmatch(r'/api/albumaty/sources/([0-9]{1,10})',path.path)
+            if match:
+                return self.send_data(200,albumaty_provider.audio_sources(match[1]))
+            match = re.fullmatch(r'/api/albumaty/(tracks|collections/artist|collections/album)/([0-9]{1,10})',path.path)
+            if match:
+                kind, key = match.groups()
+                data = albumaty_provider.track(key) if kind == 'tracks' else albumaty_provider.collection(kind.split('/')[-1],key)
+                return self.send_data(200,data)
+            match = re.fullmatch(r'/api/albumaty/artwork/(?:(artist|album)/)?([0-9]{1,10})',path.path)
+            if match:
+                kind,key = match.groups()
+                data = albumaty_provider.collection(kind,key) if kind else albumaty_provider.track(key)
+                if data['artworkUrl']:
+                    self.send_response(302)
+                    self.send_header('Location',data['artworkUrl'])
+                    self.end_headers()
+                    return
             return self.send_data(404,{'error':'Local guest mode'})
-        except (BrokenPipeError,ConnectionResetError):
+        except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
             pass
+        except LookupError:
+            self.send_data(404,{'error':'Catalog item not found'})
         except Exception as e:
             print(type(e).__name__,flush=True)
             self.send_data(503,{'error':'Catalog temporarily unavailable'})

@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+    id 'com.chaquo.python' version '17.2.0'
+}
+
+android {
+    namespace 'app.musicy.player'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'app.musicy.player'
+        minSdk 24
+        targetSdk 35
+        versionCode 17
+        versionName '17.0'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+}
+
+def syncWeb = tasks.register('syncWeb', Sync) {
+    from rootProject.file('../app')
+    into layout.buildDirectory.dir('generated/musicy-assets/web')
+}
+def syncBackend = tasks.register('syncBackend', Sync) {
+    from(rootProject.file('..')) { include 'alpha_server.py', 'albumaty_provider.py', 'providers.py' }
+    into layout.buildDirectory.dir('generated/musicy-python')
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/musicy-assets'))
+android.sourceSets.main.python.srcDir(layout.buildDirectory.dir('generated/musicy-python'))
+tasks.configureEach {
+    if (name.startsWith('merge') && name.endsWith('Assets')) dependsOn(syncWeb)
+    if (name == 'preBuild') dependsOn(syncWeb, syncBackend)
+    if (name.endsWith('PythonSources')) dependsOn(syncBackend)
+}
+
+chaquopy {
+    defaultConfig {
+        version '3.13'
+        pip {
+            install 'ytmusicapi==1.12.4'
+            install 'requests>=2.32,<3'
+            install 'yt-dlp==2026.12.6'
+            install 'beautifulsoup4>=4.12,<5'
+        }
+    }
+}
