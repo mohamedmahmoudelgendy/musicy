@@ -44,7 +44,10 @@ export function createSearchSession(onResults, countSavedPlaylists) {
     };
     const result = catalog?.merge(filtered) || filtered;
     const ttl = result.songs.tracks.length || result.artists.length || result.albums.length ? FOUND_MS : MISS_MS;
-    if (cache.size === 64) cache.delete(cache.keys().next().value);
+    const now = Date.now();
+    for (const [entry, value] of cache) if (value.expires <= now) cache.delete(entry);
+    cache.delete(key);
+    if (cache.size >= 64) cache.delete(cache.keys().next().value);
     cache.set(key, { result, expires: Date.now() + ttl });
     return result;
   }

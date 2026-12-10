@@ -20,19 +20,38 @@ export class LocalCatalog {
   #trackReferences = new Map();
   #directories = new Map();
   #recordings;
+  #seed;
+  #cached = new Map();
 
   constructor(db, seed) {
     this.#db = db;
+    this.#seed = seed;
     this.#recordings = seed.recordings ?? {};
     db.exec('CREATE VIRTUAL TABLE entries USING fts5(identity UNINDEXED, kind UNINDEXED, title, context, phonetic)');
+    this.#reindex();
+  }
+
+  #reindex() {
+    const seed = structuredClone(this.#seed);
     this.#transaction(() => {
+      this.#db.exec('DELETE FROM entries');
+      for (const index of [this.#artists, this.#artistNames, this.#artistSpellings,
+        this.#compactArtists, this.#tracks, this.#trackReferences, this.#directories]) index.clear();
       for (const artist of seed.artists) this.#addArtist(artist);
       for (const [id, directory] of Object.entries(seed.directories)) this.#addDirectory(id, {
-        ...directory,
-        tracks: directory.tracks.map(restoreAlbumatyTrack)
+        ...directory, tracks: directory.tracks.map(restoreAlbumatyTrack)
       });
       for (const directory of seed.global || [officialDirectory]) this.#addDirectory(directory.catalogArtist.id, directory);
+      for (const [id, directory] of this.#cached) this.#addDirectory(id, structuredClone(directory));
     });
+  }
+
+  forgetCachedDirectories(ids) {
+    let changed = false;
+    for (const id of ids) {
+      if (!id.startsWith('device-') && this.#cached.delete(id)) changed = true;
+    }
+    if (changed) this.#reindex();
   }
 
   #transaction(update) {
@@ -151,8 +170,10 @@ export class LocalCatalog {
       ...directory, fetchedAt: cache ? Date.now() : directory.fetchedAt,
       catalogArtist: directory.catalogArtist || this.artist(id)
     };
+    this.#cached.set(id, structuredClone(cached));
     this.#transaction(() => this.#addDirectory(id, cached));
-    if (cache) catalogStore.cacheDirectory(id, cached).catch(() => {});
+    if (cache) catalogStore.cacheDirectory(id, cached)
+      .then(stored => { if (!stored) this.forgetCachedDirectories([id]); }).catch(() => {});
     return this.directory(id);
   }
 
@@ -261,6 +282,7 @@ export function loadLocalCatalog() {
     seed.global = await fetch("./global-seed.json").then(r=>r.json());
     const catalog = new LocalCatalog(new sqlite.oo1.DB(':memory:'), seed);
     for (const { id, directory } of cached) catalog.rememberDirectory(id, directory, false);
+    document.addEventListener('musicy-catalog-evicted', event => catalog.forgetCachedDirectories(event.detail));
     return catalog;
   });
   return opening;

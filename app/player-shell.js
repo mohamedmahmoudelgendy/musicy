@@ -55,10 +55,14 @@ export function mountPlayerShell() {
     <dialog class="mobile-player-dialog" id="mobilePlayerDialog" aria-labelledby="mobilePlayerHeading">
       <div class="mobile-player-content" id="mobilePlayerContent">
         <header class="mobile-player-header">
-          <button type="button" class="icon-btn" id="mobilePlayerCloseBtn" aria-label="Close now playing" data-icon="close" autofocus></button>
+          <button type="button" class="icon-btn" id="mobilePlayerCloseBtn" aria-label="Close now playing" autofocus><span class="player-close-chevron" aria-hidden="true"></span></button>
           <h2 id="mobilePlayerHeading">Now playing</h2>
-          <button type="button" class="icon-btn" id="mobilePlayerQueueBtn" aria-label="Open queue" data-icon="queue"></button>
+          <button type="button" class="icon-btn" id="mobilePlayerQueueBtn" aria-label="Open queue"><span aria-hidden="true">···</span></button>
         </header>
+        <button type="button" class="mobile-up-next" id="mobileUpNext" aria-label="Open queue">
+          <strong>Up next</strong>
+          <span class="mobile-library-row" id="mobileUpNextTrack"></span>
+        </button>
       </div>
     </dialog>
 

@@ -14,11 +14,16 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
     return state.queue[state.currentIndex]?.id === track.id && !els.audioEl.paused && !els.audioEl.ended;
   }
 
-  function bindTrackPlayback(container, track, className) {
+  function bindTrackPlayback(container, track, className, onChoose) {
     const isCurrent = () => state.queue[state.currentIndex]?.id === track.id;
     const activate = () => {
+      if (track.playable === false) return;
+      onChoose?.(track);
       if (isCurrent()) player.togglePlayPause();
-      else player.playTrackImmediately(track);
+      else {
+        player.playTrackImmediately(track);
+        if (matchMedia('(max-width: 819px)').matches) document.getElementById('mobilePlayerOpenBtn').click();
+      }
     };
     const button = iconButton('play', `Play ${track.title}`, activate, { className, filled: true });
     if (track.playable === false) { button.disabled = true; button.title = 'Recording unavailable'; }
@@ -73,14 +78,14 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
     return card;
   }
 
-  function buildTrackRow(track, { onRemoveFromContext = null, artworkFallback = true, renderCredits } = {}) {
+  function buildTrackRow(track, { onRemoveFromContext = null, artworkFallback = true, renderCredits, onChoose } = {}) {
     const row = el('div', 'track-row');
     trackContextMenu.attach(row, () => track);
     row.dataset.trackId = track.id;
     if (track.recordingId) row.dataset.recordingId = track.recordingId;
     row.classList.toggle('playing', isTrackPlaying(track));
 
-    const playBtn = bindTrackPlayback(row, track, 'row-play-btn');
+    const playBtn = bindTrackPlayback(row, track, 'row-play-btn', onChoose);
 
     const art = el('div', 'row-art');
     art.style.background = track.accent || 'linear-gradient(135deg, #1e293b, #0f172a)';

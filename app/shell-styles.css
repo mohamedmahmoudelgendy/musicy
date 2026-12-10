@@ -140,8 +140,8 @@ wa-button.icon-action::part(base) {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background:
-    radial-gradient(circle at 72% 46%, var(--accent) 0 4%, #163726 4.5% 9%, transparent 9.5%),
-    repeating-radial-gradient(circle at 72% 46%, #283c30 0 1px, #18241f 2px 5px);
+    radial-gradient(circle at 72% 46%, var(--accent) 0 4%, #304b8e 4.5% 9%, transparent 9.5%),
+    repeating-radial-gradient(circle at 72% 46%, #294563 0 1px, #15243f 2px 5px);
 }
 
 .now-playing-title {

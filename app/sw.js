@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alpha-music-v17.1';
+const CACHE_NAME = 'alpha-music-v17.8';
 
 const APP_SHELL = [
   './',
@@ -8,7 +8,7 @@ const APP_SHELL = [
   './vendor-ui.js',
   './styles.css',
   './abort.js', './app.js', './alpha.css', './discovery.js', './device.js', './listening-cache.js', './global-seed.json',
-  './catalog.js',
+  './catalog.js', './collection-history.js',
   './catalog-index.json',
   './catalog-sqlite.js',
   './sqlite3.wasm',
@@ -51,7 +51,7 @@ const APP_SHELL = [
   './search-styles.css',
   './search-view.js',
   './shell-styles.css',
-  './sonora-hero.webp',
+  './sonora-hero.webp', './genre-artwork.png',
   './track-styles.css',
   './track-context-menu.js',
   './track-views.js',
@@ -76,12 +76,14 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+const bundledPaths = new Set(APP_SHELL.map(path => new URL(path, self.location.href).pathname));
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+  if (url.origin !== self.location.origin || url.search || !bundledPaths.has(url.pathname)) {
     return;
   }
 

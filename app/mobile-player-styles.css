@@ -101,7 +101,7 @@
     padding: 0;
     border: 0;
     color: var(--text-main);
-    background: radial-gradient(ellipse at 76% 6%, #234736 0%, var(--bg-sidebar) 54%, var(--bg-root) 100%);
+    background: radial-gradient(ellipse at 76% 6%, #304b8e 0%, var(--bg-sidebar) 54%, var(--bg-root) 100%);
     overflow: auto;
     overscroll-behavior: contain;
   }

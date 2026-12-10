@@ -64,7 +64,7 @@
   }
 
   .hero-card::before {
-    background: linear-gradient(90deg, #0a120ef5, #102019ba 80%, #10201970);
+    background: linear-gradient(90deg, #111d37f5, #203754ba 80%, #20375470);
   }
 
   .card-grid {
@@ -122,8 +122,8 @@
   }
 
   .mobile-home-tile .mobile-tile-liked {
-    background: #3e2335;
-    color: #f89eb7;
+    background: #304b8e;
+    color: #f0efe0;
   }
 
   .mobile-tile-title {

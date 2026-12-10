@@ -56,7 +56,7 @@ export function renderResultGroups({ container, category, searchTerm, matches, p
     const spelling = spellingKey(searchTerm);
     const saved = playlists.filter((item) => searchKey(item.name).includes(query))
       .sort((left, right) => Number(spellingKey(right.name).includes(spelling)) - Number(spellingKey(left.name).includes(spelling)));
-    put('Playlists', saved, { kind: 'playlist', label: 'Saved Playlist' }, (item) => openPlaylist(item.id));
+    put('Playlists', saved, { kind: 'playlist', label: 'Saved Playlist' }, openPlaylist);
   }
   if (!matches) return;
   put('Artists', matches.artists, artistOptions, (item) => openCollection('artist', item));

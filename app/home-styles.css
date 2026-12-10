@@ -48,7 +48,7 @@
 
 .btn-accent {
   background: var(--teal-soft);
-  color: #5eead4;
+  color: #83d7ea;
   border-color: rgba(20, 184, 166, 0.35);
 }
 .btn-accent:hover {
@@ -118,7 +118,7 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(90deg, #0a120ef5 0%, #102019bd 47%, #112b1b25 100%);
+  background: linear-gradient(90deg, #111d37f5 0%, #203754bd 47%, #304b8e25 100%);
 }
 
 .hero-copy {

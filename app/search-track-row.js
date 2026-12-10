@@ -22,7 +22,7 @@ function credit(text, kind, item, openCollection) {
   return button;
 }
 
-export function createSearchTrackRow({ buildTrackRow, openCollection, getCatalog }) {
+export function createSearchTrackRow({ buildTrackRow, openCollection, getCatalog, onChoose }) {
   const details = new Map();
 
   function renderCredits(sub, artwork, track, loaded) {
@@ -74,6 +74,7 @@ export function createSearchTrackRow({ buildTrackRow, openCollection, getCatalog
     const result = known || track;
     return buildTrackRow(result, {
       artworkFallback: false,
+      onChoose,
       renderCredits: (sub, artwork) => renderCredits(sub, artwork, result, Boolean(known))
     });
   };

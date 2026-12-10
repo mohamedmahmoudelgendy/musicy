@@ -113,7 +113,8 @@ export async function loadAlbumatyCollection(kind,item,signal) {
     else releases.set(key,{...album,sourceIds:[album.id],artist:item.title,artistId:item.artistId});
   }
   return {tracks:[...new Map(dirs.flatMap(d=>d.tracks).map(t=>[t.id,t])).values()],
-    albums:[...releases.values()],artworkUrl:dirs.find(d=>d.artworkUrl)?.artworkUrl};
+    albums:[...releases.values()],artworkUrl:dirs.find(d=>d.artworkUrl)?.artworkUrl,
+    relatedArtists: dirs.flatMap(directory => directory.relatedArtists || [])};
 }
 
 async function single(kind,item,signal) {

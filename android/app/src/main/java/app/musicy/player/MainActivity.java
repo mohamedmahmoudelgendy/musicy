@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
     private static final int IMPORT_AUDIO = 1;
     private static final Object START_LOCK = new Object();
     private WebView web;
+    private PlaybackNotification playbackNotification;
     private ValueCallback<Uri[]> filePicker;
 
     @Override public void onCreate(Bundle state) {
@@ -75,7 +76,7 @@ public final class MainActivity extends Activity {
 
     private void openWeb() {
         web = new WebView(this);
-        web.setBackgroundColor(0xff10111c);
+        web.setBackgroundColor(0xff111d37);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setUserAgentString(web.getSettings().getUserAgentString() + " MusicyAndroid");
@@ -101,6 +102,8 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
+        playbackNotification = new PlaybackNotification(this, web);
+        web.addJavascriptInterface(playbackNotification, "MusicyPlayback");
         setContentView(web);
         web.loadUrl("http://" + HOST + ":" + PORT + "/");
     }
@@ -130,6 +133,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         if (filePicker != null) filePicker.onReceiveValue(null);
+        if (playbackNotification != null) playbackNotification.close();
         if (web != null) web.destroy();
         super.onDestroy();
     }

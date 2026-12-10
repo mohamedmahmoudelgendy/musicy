@@ -4,14 +4,19 @@ import functools
 import os
 import time
 import threading
+from datetime import date, timedelta
 import requests
 
 _mb_lock = threading.Lock()
 _mb_last = 0.0
 
 
-@functools.lru_cache(maxsize=256)
 def mb_get(path, params):
+    return _mb_get(path, params, int(time.monotonic() // 900))
+
+
+@functools.lru_cache(maxsize=256)
+def _mb_get(path, params, bucket):
     global _mb_last
     with _mb_lock:
         time.sleep(max(0, _mb_last + 1.05 - time.monotonic()))
@@ -66,6 +71,45 @@ def candidates(provider, title, artist):
                 results.append(dict(title=t['title'],artist=artist,label='SoundCloud',url=url,downloadable=False))
         return results
     return []
+def recent_artist_releases(ids):
+    today = date.today()
+    start = today - timedelta(days=30)
+    groups = []
+    received_page = False
+    failure = None
+    for artist_id in ids:
+        for offset in range(0, 300, 100):
+            params = (('artist', artist_id), ('limit', 100), ('inc', 'artist-credits'))
+            if offset:
+                params += (('offset', offset),)
+            try:
+                page = mb_get('release-group', params)
+            except requests.RequestException as error:
+                failure = error
+                break
+            received_page = True
+            rows = page.get('release-groups', [])
+            groups.extend(rows)
+            if not rows or offset + len(rows) >= page.get('release-group-count', 0):
+                break
+    if not received_page and failure is not None:
+        raise failure
+    releases = []
+    for group in {item['id']: item for item in groups}.values():
+        if (group.get('primary-type') or '').lower() not in ('album', 'single', 'ep'):
+            continue
+        released = group.get('first-release-date') or ''
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', released) or not str(start) <= released <= str(today):
+            continue
+        credits = [dict(id=credit['artist']['id'], name=credit['name'])
+                   for credit in group.get('artist-credit', []) if credit.get('artist', {}).get('id') and credit.get('name')]
+        if not any(credit['id'] in ids for credit in credits):
+            continue
+        releases.append(dict(id='mb-'+group['id'], title=group['title'], credits=credits,
+                             artist=', '.join(credit['name'] for credit in credits), released=released))
+    return sorted(releases, key=lambda item: item['released'], reverse=True)
+
+
 def metadata_releases(mbid):
     albums = []
     offset = 0

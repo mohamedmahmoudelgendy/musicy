@@ -15,6 +15,8 @@ if sys.platform != 'android':
     truststore.inject_into_ssl()
 import requests
 from ytmusicapi import YTMusic
+from ytmusicapi.navigation import CAROUSEL_CONTENTS, GRID_ITEMS, SECTION_LIST, SINGLE_COLUMN_TAB, nav
+from ytmusicapi.parsers.browsing import parse_playlist
 from yt_dlp import YoutubeDL
 import time
 
@@ -61,24 +63,46 @@ def song(item, album=None, image='', album_credits=None):
     lead = credits[0] if credits else {}
     return dict(id='yt-'+video, recordingId='recording:yt:'+video, title=item['title'],
                 artist=', '.join(c['name'] for c in credits), artistId='artist:yt:'+(lead.get('id') or ''),
-                album=(album or item.get('album') or {}).get('name',''), duration=item.get('duration_seconds') or 0,
+                album=(album or item.get('album') or {}).get('name',''),
+                albumId=(album or item.get('album') or {}).get('id'),
+                duration=item.get('duration_seconds') or 0,
                 artworkUrl=picture(item) or image, sourceType='ytmusic',sourceLabel='YouTube Music',videoId=video)
 
 def songs(items, **kw):
     return [s for item in items if (s:=song(item,**kw))]
 
-@functools.lru_cache(maxsize=180)
+def timed_cache(limit, seconds):
+    def decorate(function):
+        @functools.lru_cache(maxsize=limit)
+        def cached(bucket, *args):
+            return function(*args)
+
+        @functools.wraps(function)
+        def call(*args):
+            return cached(int(time.monotonic() // seconds), *args)
+
+        return call
+    return decorate
+
+
+@timed_cache(180, 300)
 def search(query):
     a = POOL.submit(lambda: yt().search(query,filter='artists',limit=6))
     t = POOL.submit(lambda: yt().search(query,filter='songs',limit=28))
-    return dict(artists=[artist(i) for i in a.result() if i.get('browseId')],albums=[],songs={'tracks':songs(t.result())})
+    albums = yt().search(query, filter='albums', limit=8)
+    return dict(artists=[artist(i) for i in a.result() if i.get('browseId')],
+                albums=[dict(id='yt-'+item['browseId'], title=item['title'],
+                             artist=', '.join(a['name'] for a in item.get('artists') or []),
+                             year=item.get('year'), artworkUrl=picture(item))
+                        for item in albums if item.get('browseId') and item.get('title')],
+                songs={'tracks':songs(t.result())})
 
-@functools.lru_cache(maxsize=100)
+@timed_cache(100, 900)
 def collection(kind,key):
     client=yt()
     if kind=='album':
         data=client.get_album(key)
-        return dict(tracks=songs(data['tracks'],album={'name':data['title']},image=picture(data),album_credits=data.get('artists')),albums=[],artworkUrl=picture(data))
+        return dict(tracks=songs(data['tracks'],album={'name':data['title'], 'id':'yt-'+key},image=picture(data),album_credits=data.get('artists')),albums=[],artworkUrl=picture(data))
     data=client.get_artist(key)
     albums=[]
     for group in ('albums','singles'):
@@ -88,9 +112,13 @@ def collection(kind,key):
             rows=client.get_artist_albums(section['browseId'],section['params'],limit=None)
         albums.extend(dict(id='yt-'+i['browseId'],title=i['title'],year=i.get('year'),artworkUrl=picture(i))
                       for i in rows if i.get('browseId'))
-    return dict(albums=list({a['id']:a for a in albums}.values()),tracks=songs((data.get('songs') or {}).get('results',[])),artworkUrl=picture(data))
+    similar = (data.get('related') or {}).get('results', [])
+    return dict(albums=list({a['id']:a for a in albums}.values()),
+                tracks=songs((data.get('songs') or {}).get('results', [])), artworkUrl=picture(data),
+                relatedArtists=[dict(name=item['title'], id=item.get('browseId'))
+                                for item in similar[:15] if item.get('title')])
 
-@functools.lru_cache(maxsize=24)
+@timed_cache(24, 900)
 def discography(key, offset):
     directory = collection('artist', key)
     tracks = {}
@@ -105,6 +133,78 @@ def discography(key, offset):
             except Exception:
                 failures += 1
     return dict(tracks=list(tracks.values()), failures=failures, next=offset+12 if offset+12<len(directory["albums"]) else None)
+
+GENRE_NAMES = {
+    'indie': ('indie & alternative', 'indie'), 'hip-hop': ('hip hop', 'hip-hop', 'rap'),
+    'electronic': ('dance & electronic', 'electronic'), 'r&b': ('r&b & soul', 'r&b'),
+    'pop': ('pop',), 'jazz': ('jazz',),
+}
+
+@functools.lru_cache(maxsize=4)
+def genre_categories(refresh_bucket):
+    groups = yt().get_mood_categories()
+    return {item['title'].casefold(): item['params']
+            for rows in groups.values() for item in rows if item.get('params')}
+
+@functools.lru_cache(maxsize=4)
+def explore(refresh_bucket):
+    data = yt().get_explore()
+    releases = [
+        dict(id='yt-'+item['browseId'], title=item['title'], artworkUrl=picture(item),
+             artist=', '.join(entry['name'] for entry in item.get('artists') or []),
+             credits=[dict(id=entry.get('id'), name=entry['name']) for entry in item.get('artists') or [] if entry.get('name')])
+        for item in data.get('new_releases', []) if item.get('browseId') and item.get('title')
+    ]
+    trending = data.get('trending') or {}
+    tracks = songs([{**item, 'videoType': None} for item in trending.get('items', [])])
+    return {'releases': releases, 'trending': tracks}
+
+
+@functools.lru_cache(maxsize=32)
+def browse(section, key, refresh_bucket):
+    client = yt()
+    if section == 'genre':
+        categories = genre_categories(refresh_bucket)
+        params = next((categories[name] for name in GENRE_NAMES[key] if name in categories), None)
+        if not params:
+            return {'playlists': []}
+        try:
+            listings = client.get_mood_playlists(params)
+        except KeyError:
+            # Some genre shelves now mix playlists with individual songs.
+            page = client._send_request('browse', {'browseId': 'FEmusic_moods_and_genres_category', 'params': params})
+            listings = []
+            for shelf in nav(page, SINGLE_COLUMN_TAB + SECTION_LIST):
+                cards = (nav(shelf, GRID_ITEMS, True) or nav(shelf, CAROUSEL_CONTENTS, True)
+                         or nav(shelf, ['musicImmersiveCarouselShelfRenderer', 'contents'], True) or [])
+                for card in cards:
+                    if not (renderer := card.get('musicTwoRowItemRenderer')):
+                        continue
+                    try:
+                        entry = parse_playlist(renderer)
+                    except (KeyError, TypeError):
+                        continue
+                    browse_id = nav(renderer, ['title', 'runs', 0, 'navigationEndpoint', 'browseEndpoint', 'browseId'], True)
+                    if browse_id and browse_id.startswith('VL'):
+                        listings.append(entry)
+    else:
+        listings = client.get_charts(key).get('videos') or []
+    playlists = []
+    for item in listings[:8]:
+        if len(playlists) == 3:
+            break
+        playlist_id = item.get('playlistId')
+        if not playlist_id:
+            continue
+        try:
+            playlist = client.get_playlist(playlist_id, limit=100 if section == 'charts' else 20)
+        except (ValueError, requests.RequestException, KeyError):
+            continue
+        tracks = songs([{**track, 'videoType': None} for track in playlist.get('tracks', []) if track.get('videoId')])
+        if tracks:
+            playlists.append(dict(title=item.get('title') or playlist.get('title'),
+                                  artworkUrl=picture(item) or picture(playlist), tracks=tracks))
+    return {'playlists': playlists}
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, web_directory=None, **kwargs):
@@ -190,6 +290,21 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_data(200, providers.identity(query.get('resource',[''])[0]))
             if path.path == '/api/candidates':
                 return self.send_data(200, providers.candidates(query['provider'][0],query['title'][0][:160],query['artist'][0][:160]))
+            if path.path == '/api/global/artist-releases':
+                ids = tuple(parse_qs(path.query).get('artist', []))
+                if not 1 <= len(ids) <= 3 or not all(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', item) for item in ids):
+                    return self.send_data(400, {'error': 'Invalid artist identifiers'})
+                return self.send_data(200, {'releases': providers.recent_artist_releases(ids)})
+            if path.path == '/api/global/explore':
+                return self.send_data(200, explore(int(time.time() // 900)))
+            if path.path == '/api/global/browse':
+                query = parse_qs(path.query)
+                section = query.get('section', [''])[0]
+                key = query.get('key', [''])[0]
+                if (section == 'genre' and key in GENRE_NAMES) or (section == 'charts' and key in ('EG', 'ZZ')):
+                    result = browse(section, key, int(time.time() // (900 if section == 'charts' else 3600)))
+                    return self.send_data(200, result)
+                return self.send_data(400, {'error': 'Unknown music collection'})
             if path.path=='/api/global/search':
                 return self.send_data(200,search(query['q'][0][:120]))
             match=re.fullmatch(r'/api/global/(artist|album)/([\w-]{5,100})',path.path)

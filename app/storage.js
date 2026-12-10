@@ -15,12 +15,12 @@ function cleanPlaylists(items) {
   if (!Array.isArray(items)) return [];
   return items.flatMap((playlist) => {
     if (typeof playlist?.id !== 'string' || typeof playlist.name !== 'string') return [];
-    const { id, name, coverUrl } = playlist;
+    const { id, name, coverUrl, kind, collectionId, artist } = playlist;
     const tracks = albumatyTracks(playlist.tracks);
     if (id === 'pl-starter' && name === 'Chill Demo Mix') {
       return tracks.length ? [{ id, name: 'Chill Mix', coverUrl, tracks }] : [];
     }
-    return [{ id, name, coverUrl, tracks }];
+    return [{ id, name, coverUrl, tracks, ...(kind === 'album' ? { kind, collectionId, artist } : {}) }];
   });
 }
 

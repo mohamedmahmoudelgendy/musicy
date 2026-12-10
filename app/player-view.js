@@ -1,3 +1,4 @@
+import { collectionThumbnail } from './collection-artwork.js';
 import { els } from './app-dom.js';
 import { isLiked, state } from './app-state.js';
 import { albumatyArtworkUrl } from './catalog.js';
@@ -65,7 +66,7 @@ export function updateDeckUI(item) {
 
   updateDeckLikeButton();
 
-  if ('mediaSession' in navigator) {
+  if ('mediaSession' in navigator && !window.MusicyPlayback) {
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: item.title,
@@ -111,7 +112,22 @@ export function updateTransportAvailability(player) {
   els.playerShuffleBtn.disabled = state.queue.length < 2;
   els.prevBtn.disabled = !hasTracks;
   els.playPauseBtn.disabled = !hasTracks || player.isLoading;
-  els.nextBtn.disabled = player.nextTrackIndex() === -1;
+  const next = state.queue[player.nextTrackIndex()];
+  document.dispatchEvent(new Event('musicy-transport'));
+  els.nextBtn.disabled = !next;
+  const preview = document.getElementById('mobileUpNextTrack');
+  preview.replaceChildren();
+  if (next) {
+    const details = el('span', 'mobile-row-info');
+    const title = el('strong', '', next.title);
+    title.dir = 'auto';
+    const artist = el('small', '', next.artist);
+    artist.dir = 'auto';
+    details.append(title, artist);
+    preview.append(collectionThumbnail(next.artworkUrl), details, el('span', 'mobile-row-tail', '›'));
+  } else {
+    preview.append(el('small', '', 'Queue is empty'));
+  }
 }
 
 export function updateRepeatUI(player) {

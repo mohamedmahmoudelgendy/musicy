@@ -1,3 +1,4 @@
+import { albumatyArtworkUrl } from './catalog.js';
 import { els } from './app-dom.js';
 import { persist, state } from './app-state.js';
 import { formatTime, updateRangeFill } from './ui-elements.js';
@@ -33,6 +34,56 @@ function bindFullscreen(button) {
   });
 }
 
+function bindSystemPlayback(player) {
+  const audio = els.audioEl;
+  const commands = {
+    play: () => { if (audio.paused) player.togglePlayPause(); },
+    pause: () => audio.pause(),
+    toggle: () => player.togglePlayPause(),
+    previous: () => player.playPrev(),
+    next: () => player.playNext(false),
+    seek: position => {
+      if (Number.isFinite(audio.duration) && Number.isFinite(position)) {
+        audio.currentTime = Math.min(audio.duration, Math.max(0, position / 1000));
+      }
+    }
+  };
+  window.musicyMediaCommand = (action, position) => {
+    if (Object.hasOwn(commands, action)) commands[action](position);
+  };
+
+  if ('mediaSession' in navigator && !window.MusicyPlayback) {
+    for (const [action, callback] of Object.entries({
+      play: commands.play, pause: commands.pause, previoustrack: commands.previous,
+      nexttrack: commands.next, seekto: event => commands.seek(event.seekTime * 1000)
+    })) {
+      try { navigator.mediaSession.setActionHandler(action, callback); } catch {}
+    }
+  }
+  if (!window.MusicyPlayback) return;
+
+  let lastUpdate = 0;
+  function update(event) {
+    const now = performance.now();
+    if (event?.type === 'timeupdate' && now - lastUpdate < 1500) return;
+    lastUpdate = now;
+    const track = state.queue[state.currentIndex];
+    const image = track?.artworkUrl || (track && albumatyArtworkUrl(track.id));
+    window.MusicyPlayback.update(JSON.stringify(track ? {
+      title: track.title, artist: track.artist,
+      artwork: image ? new URL(image, location.href).href : '',
+      playing: !audio.paused && !audio.ended,
+      position: Math.round((audio.currentTime || 0) * 1000),
+      duration: Math.round((Number.isFinite(audio.duration) ? audio.duration : track.duration || 0) * 1000),
+      next: player.nextTrackIndex() !== -1
+    } : {}));
+  }
+  for (const event of ['playing', 'pause', 'ended', 'seeked', 'loadedmetadata', 'timeupdate', 'emptied']) {
+    audio.addEventListener(event, update);
+  }
+  document.addEventListener('musicy-transport', update);
+}
+
 export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
   let isSeeking = false;
   let lastSavedPos = 0;
@@ -41,6 +92,7 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
   els.nextBtn.addEventListener('click', () => player.playNext(false));
   els.prevBtn.addEventListener('click', () => player.playPrev());
   bindWindowsTransport(els.prevBtn, els.playPauseBtn, els.nextBtn);
+  bindSystemPlayback(player);
   els.playerShuffleBtn.addEventListener('click', () => player.shuffleQueue());
   bindFullscreen(els.fullscreenBtn);
 

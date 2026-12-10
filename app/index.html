@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#10111c" />
+  <meta name="theme-color" content="#111d37" />
   <meta name="description" content="Search and play music with Musicy, save playlists, and manage your queue." />
   <title>Musicy | Web 17</title>
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -37,8 +37,8 @@
         <button type="submit" class="btn btn-primary icon-action search-submit" id="searchSubmitBtn" data-icon="search" aria-label="Search" title="Search"></button>
       </form>
       <div class="app-header-actions">
-        <button class="btn btn-secondary" type="button" id="openAnalysis" disabled>Analysis</button>
-        <button class="btn btn-secondary" type="button" id="openSettings" disabled>Settings</button>
+        <button class="btn btn-secondary" type="button" id="openAnalysis" aria-label="Analysis" disabled><span class="header-action-icon" aria-hidden="true">▥</span><span class="header-action-label">Analysis</span></button>
+        <button class="btn btn-secondary" type="button" id="openSettings" aria-label="Settings" disabled><span class="header-action-icon" aria-hidden="true">⚙</span><span class="header-action-label">Settings</span></button>
         <div class="header-desktop-actions"><wa-button class="icon-action" size="small" pill id="installPwaBtn" title="Install Musicy"><span data-icon="download"></span><span class="visually-hidden">Install Musicy</span></wa-button></div>
         <div class="header-compact-actions"><wa-button class="icon-action" size="small" pill id="mobileInstallBtn" title="Install Musicy"><span data-icon="download"></span><span class="visually-hidden">Install Musicy</span></wa-button></div>
       </div>
@@ -90,9 +90,11 @@
               </div>
               <div class="home-record" aria-hidden="true"></div>
             </div>
+            <h2 class="mobile-shortcuts-title">Jump back in</h2>
             <div id="mobileHomeTiles" class="mobile-home-tiles"></div>
           </section>
           <section id="alphaMixes" class="section-block"></section>
+          <section id="mobileNewReleases" class="mobile-new-releases" hidden></section>
           <div class="section-block" id="recentSection" hidden>
             <div class="section-head">
               <div>
@@ -112,6 +114,18 @@
               <span id="searchStatus" class="search-status" role="status"></span>
             </div>
           </div>
+          <section id="mobileRecentSearches" class="mobile-search-history" hidden aria-label="Recent searches"></section>
+          <section class="mobile-search-browse" aria-labelledby="browseGenresHeading">
+            <h2 id="browseGenresHeading">Browse by genre</h2>
+            <div class="mobile-genre-grid">
+              <button type="button" data-genre="Indie">Indie</button>
+              <button type="button" data-genre="Hip-hop">Hip-hop</button>
+              <button type="button" data-genre="Electronic">Electronic</button>
+              <button type="button" data-genre="R&amp;B">R&amp;B</button>
+              <button type="button" data-genre="Pop">Pop</button>
+              <button type="button" data-genre="Jazz">Jazz</button>
+            </div>
+          </section>
           <div class="track-list" id="searchResultsList"></div>
           <button type="button" class="btn btn-secondary btn-sm search-more" id="searchMoreBtn" hidden><span data-icon="more"></span>Show more results</button>
         </section>
@@ -119,18 +133,23 @@
         <!-- YOUR LIBRARY VIEW -->
         <section class="view-panel" id="viewLibrary" data-view-panel="library">
           <div class="section-head library-top">
-            <h1>Your Library</h1>
+            <h1>Library</h1>
             <div class="library-top-actions">
+              <button type="button" id="mobileLibrarySort" class="icon-btn" aria-label="Sort by name" aria-pressed="false">⇅</button>
               <wa-button class="icon-action" variant="brand" appearance="filled" size="small" pill id="libNewPlaylistBtn" title="New playlist"><span data-icon="plus"></span><span class="visually-hidden">New playlist</span></wa-button>
             </div>
           </div>
 
-          <div class="section-block"><label class="btn btn-secondary">Import audio<input hidden id="alphaImport" type="file" accept="audio/*,.flac,.opus" multiple></label><span role="status" id="alphaNotice"></span><div id="alphaDevice"></div></div>
+          <div class="section-block library-import"><label class="btn btn-secondary">Import audio<input hidden id="alphaImport" type="file" accept="audio/*,.flac,.opus" multiple></label><span role="status" id="alphaNotice"></span><div id="alphaDevice"></div></div>
           <div class="pill-tabs" role="group" aria-label="Library views">
             <button type="button" class="pill-tab active" data-libtab="playlists" id="libTabPlaylists" aria-pressed="true" aria-controls="libPanelPlaylists">Playlists</button>
-            <button type="button" class="pill-tab" data-libtab="liked" id="libTabLiked" aria-pressed="false" aria-controls="libPanelLiked">Liked Songs</button>
+            <button type="button" class="pill-tab mobile-library-filter" data-libtab="albums" aria-pressed="false">Albums</button>
+            <button type="button" class="pill-tab mobile-library-filter" data-libtab="artists" aria-pressed="false">Artists</button>
+            <button type="button" class="pill-tab desktop-library-liked" data-libtab="liked" id="libTabLiked" aria-pressed="false" aria-controls="libPanelLiked">Liked Songs</button>
           </div>
 
+          <button type="button" id="mobileSavedTracks" class="mobile-library-row mobile-saved-tracks"></button>
+          <div id="mobileLibraryGroups" class="mobile-library-groups" hidden></div>
           <div id="libPanelPlaylists" class="lib-panel">
             <div class="card-grid" id="libraryPlaylistsGrid"></div>
           </div>
@@ -230,6 +249,14 @@
       <div class="modal-head"><h2 id="settingsTitle">Settings</h2><form method="dialog"><button class="btn btn-secondary" aria-label="Close settings">Close</button></form></div>
         <label class="alpha-quality">Audio quality <select id="alphaQuality"><option value="low">Data saver</option><option value="normal">Balanced</option><option value="high">Highest available</option></select></label>
       <p>Applies to the next track. Musicy plays the available format when a source offers only one.</p>
+      <details id="cacheSettings" class="cache-settings">
+        <summary>Cache &amp; history</summary>
+        <p>Keep up to 6 searches, 8 recently played tracks, 30 recently opened albums and 30 artists. Each history item expires after 30 days.</p>
+        <p>Up to 80 catalog entries and 30 temporary audio files share a 150 MB limit. They expire after 7 days. Oldest items go first when space runs out. Session audio expires after 30 minutes.</p>
+        <p>Sizes show the data tied to each item. Session audio uses memory, and history entries contain metadata.</p>
+        <p id="cacheStatus" role="status"></p>
+        <div id="cacheItems"></div>
+      </details>
     </div>
   </dialog>
   <dialog class="modal-dialog" id="analysisDialog" aria-labelledby="analysisTitle">

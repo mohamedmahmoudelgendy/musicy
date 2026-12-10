@@ -6,13 +6,15 @@ export function bindMobilePlayer({ audio, openQueue }) {
   const openButton = document.getElementById('mobilePlayerOpenBtn');
   const closeButton = document.getElementById('mobilePlayerCloseBtn');
   const queueButton = document.getElementById('mobilePlayerQueueBtn');
+  const upNext = document.getElementById('mobileUpNext');
+  upNext.onclick = () => dialog.close('queue');
   const progress = document.getElementById('mobilePlayerProgress');
   const sections = Array.from(bar.querySelectorAll(':scope > div'));
 
   openButton.addEventListener('click', () => {
     if (!viewport.matches || dialog.open) return;
     dialog.showModal();
-    content.append(...sections);
+    upNext.before(...sections);
   });
 
   closeButton.addEventListener('click', () => dialog.close());
