@@ -3,6 +3,7 @@ import { els } from './app-dom.js';
 import { persist, state } from './app-state.js';
 import { formatTime, updateRangeFill } from './ui-elements.js';
 import { bindWindowsTransport } from './windows-transport.js';
+import { mobilePlayerQuery } from './mobile-player.js';
 import { showAlbumatyPlaybackError, updatePlayPauseUI, updateRepeatUI } from './player-view.js';
 import { icon } from './vendor-ui.js';
 
@@ -90,7 +91,11 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
 
   els.playPauseBtn.addEventListener('click', () => player.togglePlayPause());
   els.nextBtn.addEventListener('click', () => player.playNext(false));
-  els.prevBtn.addEventListener('click', () => player.playPrev());
+  const compactPlayer = matchMedia(mobilePlayerQuery);
+  els.prevBtn.addEventListener('click', () => {
+    const inMiniPlayer = compactPlayer.matches && els.prevBtn.closest('.player-bar');
+    player.playPrev({ restartCurrent: !inMiniPlayer });
+  });
   bindWindowsTransport(els.prevBtn, els.playPauseBtn, els.nextBtn);
   bindSystemPlayback(player);
   els.playerShuffleBtn.addEventListener('click', () => player.shuffleQueue());

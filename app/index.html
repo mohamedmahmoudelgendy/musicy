@@ -249,6 +249,14 @@
       <div class="modal-head"><h2 id="settingsTitle">Settings</h2><form method="dialog"><button class="btn btn-secondary" aria-label="Close settings">Close</button></form></div>
         <label class="alpha-quality">Audio quality <select id="alphaQuality"><option value="low">Data saver</option><option value="normal">Balanced</option><option value="high">Highest available</option></select></label>
       <p>Applies to the next track. Musicy plays the available format when a source offers only one.</p>
+      <section id="androidUpdates" class="cache-settings" aria-labelledby="androidUpdateTitle" hidden>
+        <h3 id="androidUpdateTitle">App updates</h3>
+        <p id="androidInstalledVersion"></p>
+        <p id="androidUpdateStatus" role="status"></p>
+        <p id="androidUpdateInstallStatus" role="status" hidden></p>
+        <button id="androidUpdateCheck" type="button" class="btn btn-secondary">Check for updates</button>
+        <a id="androidUpdateDownload" class="btn btn-primary" hidden>Update</a>
+      </section>
       <details id="cacheSettings" class="cache-settings">
         <summary>Cache &amp; history</summary>
         <p>Keep up to 6 searches, 8 recently played tracks, 30 recently opened albums and 30 artists. Each history item expires after 30 days.</p>

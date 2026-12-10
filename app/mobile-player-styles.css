@@ -28,7 +28,7 @@
   .player-bar .player-title-row .source-badge,
   .player-bar .player-extras,
   .player-bar .seek-row,
-  .player-bar .transport-row > :not(.play-btn),
+  .player-bar .transport-row > :not(.play-btn, #prevBtn, #nextBtn),
   .player-bar #deckAddPlaylistBtn {
     display: none;
   }
@@ -45,6 +45,11 @@
     cursor: pointer;
   }
 
+  .player-bar .transport-row {
+    gap: 2px;
+  }
+
+  .player-bar .transport-row > :is(#prevBtn, #nextBtn),
   .player-bar .play-btn,
   .player-bar .player-quick-actions .icon-btn {
     width: 44px;

@@ -1,4 +1,5 @@
 import { catalogStore } from './catalog-store.js';
+import { bindAndroidUpdates } from './android-updates.js';
 import { collectionHistoryItems, removeCollection } from './collection-history.js';
 import { listeningCacheItems, removeListeningCache } from './listening-cache.js';
 import { loadLocalCatalog } from './local-catalog.js';
@@ -200,6 +201,7 @@ export function bindPreferences(options) {
   setInterval(maintainIfVisible, 60_000);
   document.addEventListener('visibilitychange', maintainIfVisible);
   openAnalysis.onclick = () => { render(); analysis.showModal(); };
+  bindAndroidUpdates();
   openSettings.disabled = openAnalysis.disabled = false;
   clear.onclick = () => {
     if (!confirm('Clear Musicy’s local network usage history, including this session?')) return;

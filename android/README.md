@@ -13,6 +13,26 @@ recent albums and artists, audio caches, saved offline tracks, and cached catalo
 removal does not remove favorites, playlists, or offline audio. The blue palette also applies
 to the launcher and install icons.
 
+## Publish Android updates
+
+Settings > App updates checks the latest public GitHub Release on launch, when returning to
+the app (if due), and every four hours while the app is open. Check for updates checks immediately.
+A newer release enables **Update** in Settings. After downloading, Musicy verifies the APK's
+app ID, versionCode, and signing certificate and opens Android's installer when the app is in the
+foreground. Android asks the user to confirm installing over the current app, and may first ask
+to allow installs from Musicy. Returning to the app continues a pending download or installation.
+No uninstall or data reset is performed. Keep the same app ID, WebView origin, and signing key
+for future updates so the library, saved offline audio, disk cache, and preferences remain.
+Session-only audio cached in RAM is not expected to survive an app restart.
+
+An ordinary commit does not trigger an Android update. Increase the default `versionCode`
+in `android/app/build.gradle`, build with `gradle :app:assembleRelease`, and sign the APK with
+the same key as the installations it should update. Verify the APK signature and package
+before publishing it. Give the GitHub Release a tag such as `android-v18` (the number must
+match the APK's versionCode), attach the signed file as `Musicy-android.apk`, and publish
+as a stable, latest release. Do not check signing keys or APK files into source control.
+Existing copies before build 18 need a manual update to get the update checker.
+
 ## Preview UI changes on the emulator
 
 Start the MusicyQA emulator and open the installed Musicy debug app once so it

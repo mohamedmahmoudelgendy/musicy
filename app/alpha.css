@@ -816,3 +816,26 @@
   padding: 4px 9px;
   font-size: .75rem;
 }
+
+#openSettings.update-available {
+  position: relative;
+}
+#openSettings.update-available::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 3px;
+  inline-size: 9px;
+  block-size: 9px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+#androidUpdateDownload {
+  margin-inline-start: 6px;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+#androidUpdateDownload[hidden] {
+  display: none;
+}

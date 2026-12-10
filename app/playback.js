@@ -206,9 +206,9 @@ export class Playback {
     }
   }
 
-  playPrev() {
+  playPrev({ restartCurrent = true } = {}) {
     if (this.#state.queue.length === 0) return;
-    if (this.#audio.currentTime > 4) {
+    if (restartCurrent && this.#audio.currentTime > 4) {
       this.#audio.currentTime = 0;
       return;
     }

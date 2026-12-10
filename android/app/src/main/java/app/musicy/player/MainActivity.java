@@ -27,11 +27,17 @@ public final class MainActivity extends Activity {
     private static final int IMPORT_AUDIO = 1;
     private static final Object START_LOCK = new Object();
     private WebView web;
+    private UpdateDownloads updates;
     private PlaybackNotification playbackNotification;
     private ValueCallback<Uri[]> filePicker;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        updates = new UpdateDownloads(this, status -> {
+            if (web == null || !isLocalPlayer(Uri.parse(web.getUrl() == null ? "" : web.getUrl()))) return;
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('musicy-update-status',{detail:"
+                + org.json.JSONObject.quote(status) + "}))", null);
+        });
         TextView status = new TextView(this);
         status.setText("Opening Musicy…");
         status.setGravity(android.view.Gravity.CENTER);
@@ -74,6 +80,10 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static boolean isLocalPlayer(Uri uri) {
+        return "http".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && uri.getPort() == PORT;
+    }
+
     private void openWeb() {
         web = new WebView(this);
         web.setBackgroundColor(0xff111d37);
@@ -85,8 +95,15 @@ public final class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                return request.isForMainFrame() &&
-                       !("http".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && uri.getPort() == PORT);
+                if (!request.isForMainFrame() || isLocalPlayer(uri)) return false;
+                String current = view.getUrl();
+                if (request.hasGesture() && current != null && isLocalPlayer(Uri.parse(current))) {
+                    updates.start(uri);
+                }
+                return true;
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                if (isLocalPlayer(Uri.parse(url))) updates.refreshStatus();
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -105,7 +122,7 @@ public final class MainActivity extends Activity {
         playbackNotification = new PlaybackNotification(this, web);
         web.addJavascriptInterface(playbackNotification, "MusicyPlayback");
         setContentView(web);
-        web.loadUrl("http://" + HOST + ":" + PORT + "/");
+        web.loadUrl("http://" + HOST + ":" + PORT + "/?androidVersionCode=" + BuildConfig.VERSION_CODE);
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -129,6 +146,16 @@ public final class MainActivity extends Activity {
         else web.evaluateJavascript("(()=>{const d=document.querySelector('dialog[open]');if(d){d.close();return true;}const b=document.querySelector('.app-shell[data-view]:not([data-view=home]) #brandHomeBtn');if(b){b.click();return true;}return false;})()", result -> {
             if (!"true".equals(result)) super.onBackPressed();
         });
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        updates.resume();
+    }
+
+    @Override protected void onPause() {
+        updates.pause();
+        super.onPause();
     }
 
     @Override protected void onDestroy() {

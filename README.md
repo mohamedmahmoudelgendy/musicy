@@ -1,4 +1,17 @@
 # Musicy
+
+## Android and continuing development
+
+This is one project and one repository: the shared player lives in `app/`,
+the local Python server is in the repository root, and the Android wrapper is in
+`android/`. Open this cloned repository's root in Codex or Android Studio
+rather than creating a separate copy for UI work.
+
+Build 18 adds Previous to the compact mobile player and GitHub Releases updates.
+Update verifies the package, version and signing certificate before opening
+Android's installer. Android updates in place; playlists, settings and disk
+cache are kept. See [Android build and release instructions](android/README.md).
+
 Windows local web player. Open START.cmd and visit http://127.0.0.1:41735.
 For a fresh Python 3.11+ installation: python -m venv .venv, then .venv\Scripts\python -m pip install -r requirements.txt.
 

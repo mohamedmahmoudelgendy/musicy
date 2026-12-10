@@ -1,8 +1,8 @@
-const CACHE_NAME = 'alpha-music-v17.9';
+const CACHE_NAME = 'alpha-music-v18.1';
 
 const APP_SHELL = [
   './',
-  './index.html', './preferences.js',
+  './index.html', './preferences.js', './android-updates.js',
   './official-player.js',
   './vendor-ui.css',
   './vendor-ui.js',

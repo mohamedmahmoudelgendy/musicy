@@ -1,5 +1,7 @@
+export const mobilePlayerQuery = '(max-width: 819px), (max-width: 950px) and (max-height: 540px) and (pointer: coarse)';
+
 export function bindMobilePlayer({ audio, openQueue }) {
-  const viewport = matchMedia('(max-width: 819px), (max-width: 950px) and (max-height: 540px) and (pointer: coarse)');
+  const viewport = matchMedia(mobilePlayerQuery);
   const bar = document.querySelector('.player-bar');
   const dialog = document.getElementById('mobilePlayerDialog');
   const content = document.getElementById('mobilePlayerContent');
