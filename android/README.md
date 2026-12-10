@@ -6,6 +6,13 @@ Run gradle :app:assembleDebug. The signed sideload build is app/build/outputs/ap
 
 The build bundles the web assets and Python backend from the parent directory. The server listens only on 127.0.0.1 inside the Android app. Library data and cached audio use the app's private WebView storage. Imported files are selected with the system picker. Streaming requires the same external music sources as the desktop app. Existing desktop browser libraries are separate.
 
+## Cache and history UI
+
+Settings > Cache & history shows individual sizes and removal controls for searches, played tracks,
+recent albums and artists, audio caches, saved offline tracks, and cached catalog entries. History
+removal does not remove favorites, playlists, or offline audio. The blue palette also applies
+to the launcher and install icons.
+
 ## Preview UI changes on the emulator
 
 Start the MusicyQA emulator and open the installed Musicy debug app once so it

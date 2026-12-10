@@ -121,6 +121,11 @@ export function trackCollection(kind, track, catalog) {
   return { id, title, artist: track.artist, artistId: track.artistId, artworkUrl: track.artworkUrl };
 }
 
+export function collectionHistoryItems(kind) {
+  expireCollectionHistory();
+  return [...history[kind + 's']];
+}
+
 export function libraryHistory(kind, state, catalog) {
   expireCollectionHistory();
   const entries = history[kind + 's'].map(item => ({ ...item, tracks: [] }));

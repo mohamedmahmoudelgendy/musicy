@@ -279,7 +279,10 @@ function expireHistory() {
 
 setInterval(expireHistory, 60_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) expireHistory(); });
-bindPreferences({ recentTracks: () => state.recentTracks, removeRecentTrack });
+bindPreferences({
+  recentTracks: () => state.recentTracks, removeRecentTrack,
+  recentSearches: search.historyItems, removeRecentSearch: search.removeHistoryEntry
+});
 const notice=document.querySelector('#alphaNotice');
 async function showDevice() {
   const {catalogStore}=await import('./catalog-store.js');

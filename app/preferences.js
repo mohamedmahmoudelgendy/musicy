@@ -1,4 +1,5 @@
 import { catalogStore } from './catalog-store.js';
+import { collectionHistoryItems, removeCollection } from './collection-history.js';
 import { listeningCacheItems, removeListeningCache } from './listening-cache.js';
 import { loadLocalCatalog } from './local-catalog.js';
 import { el } from './ui-elements.js';
@@ -159,6 +160,12 @@ export function bindPreferences(options) {
       cacheItems.replaceChildren(
         section('Recently played', options.recentTracks(),
           track => ({ name: track.title, subtitle: [track.artist, 'History entry'].filter(Boolean).join(' · '), size: bytesOf(track) }), options.removeRecentTrack),
+        section('Recent searches', options.recentSearches(),
+          entry => ({ name: entry.label, subtitle: 'Search history', size: bytesOf(entry) }), options.removeRecentSearch),
+        ...['album', 'artist'].map(kind => section(kind === 'album' ? 'Recently opened albums' : 'Recently opened artists',
+          collectionHistoryItems(kind), entry => ({ name: entry.title,
+            subtitle: kind === 'album' && entry.artist ? entry.artist : 'History entry', size: bytesOf(entry) }),
+          entry => removeCollection(kind, entry))),
         section('Temporary audio', audio, audioDescription,
           entry => catalogStore.removeTemporaryAudio(entry.id)),
         section('Session audio', listeningCacheItems(), audioDescription, entry => removeListeningCache(entry.url)),

@@ -144,6 +144,11 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
     }
   }
 
+  function removeHistoryEntry(entry) {
+    recent = recent.filter(item => item !== entry);
+    saveHistory();
+  }
+
   function renderHistory() {
     expireSearchHistory();
     history.hidden = !recent.length || Boolean(searchTerm || selection);
@@ -160,10 +165,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
         ? collectionThumbnail(entry.item.artworkUrl, 'mobile-history-icon')
         : el('span', 'mobile-history-icon', '↗'), text);
       open.onclick = () => reopen(entry);
-      const remove = iconButton('close', 'Remove ' + entry.label, () => {
-        recent = recent.filter(item => item !== entry);
-        saveHistory();
-      });
+      const remove = iconButton('close', 'Remove ' + entry.label, () => removeHistoryEntry(entry));
       row.append(open, remove);
       history.append(row);
     }
@@ -559,7 +561,10 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
   saveHistory();
   setInterval(renderHistory, 60_000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) renderHistory(); });
-  return { renderSearchResults, browse() {
+  return { renderSearchResults, removeHistoryEntry, historyItems() {
+    expireSearchHistory();
+    return [...recent];
+  }, browse() {
     els.searchInput.value = '';
     runSearch();
   }, openFromLibrary(kind, item) {
