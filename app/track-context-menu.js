@@ -1,7 +1,10 @@
 import { isLiked } from './app-state.js';
-import { isAlbumatyTrack, isCatalogTrack } from './catalog.js';
+import { isCatalogTrack } from './catalog.js';
+import { createDeviceEditor } from './device-editor.js';
 import { chooseOfflineAudio } from './offline-audio.js';
 import { el } from './ui-elements.js';
+import { catalogStore } from './catalog-store.js';
+import { setInterfaceMessage, translate } from './interface-preferences.js';
 import { icon } from './vendor-ui.js';
 
 const EDGE_GAP = 8;
@@ -9,11 +12,53 @@ const TRIGGER = '[data-track-menu]';
 
 export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker }) {
   const triggers = new WeakMap();
+  const deviceEditor = createDeviceEditor();
   const menu = el('div', 'track-context-menu');
   menu.setAttribute('role', 'menu');
   menu.hidden = true;
   document.body.append(menu);
   let returnFocus;
+  let preparingLocal = false;
+  const localStatus = el('p', 'account-sync-notice');
+  localStatus.setAttribute('role', 'status');
+  localStatus.hidden = true;
+  document.body.append(localStatus);
+  let statusTimer;
+
+  function announceLocal(message) {
+    clearTimeout(statusTimer);
+    setInterfaceMessage(localStatus, message);
+    localStatus.hidden = false;
+    statusTimer = setTimeout(() => { localStatus.hidden = true; }, 6500);
+  }
+
+  window.addEventListener('musicy-local-playback-error', () => {
+    announceLocal('Could not start Android playback. Try playing the track in Musicy.');
+  });
+
+  async function playLocalInBackground(track) {
+    const native = window.MusicyLocalPlayback;
+    if (!native || preparingLocal) return;
+    preparingLocal = true;
+    announceLocal('Preparing local audio for Android playback…');
+    try {
+      const { makeLocalPlaybackQueue, prepareLocalPlayback } = await import('./local-playback.js');
+      const queue = await makeLocalPlaybackQueue(player.localPlaybackQueue(track), id => catalogStore.file(id));
+      const prepared = await prepareLocalPlayback(queue, native);
+      try {
+        player.pausePlayback();
+        prepared.start();
+        player.handoffSleepTimer();
+        announceLocal('Use Android’s media notification to control local playback.');
+      } finally {
+        prepared.cancel();
+      }
+    } catch (error) {
+      announceLocal(error?.message || 'Could not start Android playback. Try playing the track in Musicy.');
+    } finally {
+      preparingLocal = false;
+    }
+  }
 
   function attach(element, getTrack, options = {}) {
     element.dataset.trackMenu = '';
@@ -30,7 +75,9 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
 
   function addAction(glyph, label, action) {
     const button = el('button', 'track-context-action', icon(glyph));
-    button.append(label);
+    const text = el('span');
+    setInterfaceMessage(text, label);
+    button.append(text);
     button.type = 'button';
     button.tabIndex = -1;
     button.setAttribute('role', 'menuitem');
@@ -65,20 +112,22 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
     returnFocus = clicked.closest('button:not(:disabled)') || target.querySelector('button:not(:disabled)');
     menu.setAttribute('aria-label', `Actions for ${track.title}`);
     addAction('play', 'Play now', entry.play || (() => player.playTrackImmediately(track)));
-    addAction('queue-add', 'Add to queue', () => player.enqueueTrack(track, true));
+    addAction('queue-add', 'Add to queue', () => player.enqueueTrack(track, false));
+    addAction('queue-add', 'Play next', () => player.enqueueNext(track));
     if (isCatalogTrack(track)) {
       addAction('playlist-add', 'Add to playlist', () => openPlaylistPicker(track));
       const liked = isLiked(track.id);
       addAction(liked ? 'check-circle' : 'heart', liked ? 'Remove from Liked Songs' : 'Save to Liked Songs', () => toggleLike(track));
     }
-    if (isAlbumatyTrack(track) || track.sourceType === 'ytmusic') addAction('download','Save full audio offline',async()=>{
-      const status=document.createElement('p'); status.className='account-sync-notice';
-      status.setAttribute('role','status'); status.textContent='Saving '+track.title+'…'; document.body.append(status);
-      try { const {downloadRecording}=await import('./device.js'); await downloadRecording(track); status.textContent='Saved offline · '+track.title; }
-      catch(error){ status.textContent=error.message || 'Could not save this recording'; }
-      setTimeout(()=>status.remove(),5000);
-    });
-    addAction('file-audio', 'Attach offline audio', () => chooseOfflineAudio(track));
+    if (track.sourceType === 'device') {
+      if (window.MusicyLocalPlayback) {
+        addAction('play', 'Play in Android background', () => playLocalInBackground(track));
+      }
+      addAction('file-audio', 'Edit local track details', () => deviceEditor.open(track));
+      addAction('trash', 'Delete imported copy', () => deviceEditor.open(track, true));
+    } else {
+      addAction('file-audio', 'Attach offline audio', () => chooseOfflineAudio(track));
+    }
     if (entry.remove) addAction('close', 'Remove from queue', entry.remove);
 
     menu.hidden = false;
@@ -141,5 +190,17 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
   window.addEventListener('resize', () => close());
   window.addEventListener('blur', () => close());
 
-  return { attach };
+  function moreButton(track) {
+    const button = el('button', 'icon-btn track-more-btn', icon('more'));
+    button.type = 'button';
+    button.dataset.tooltip = 'More actions';
+    button.title = translate('More actions');
+    button.setAttribute('aria-label', `More actions for ${track.title}`);
+    button.setAttribute('aria-haspopup', 'menu');
+    attach(button, () => track);
+    button.addEventListener('click', event => { event.stopPropagation(); open(event, true); });
+    return button;
+  }
+
+  return { attach, moreButton };
 }

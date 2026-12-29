@@ -4,6 +4,7 @@ import { state } from './app-state.js';
 import { collectionThumbnail, playlistArtwork } from './collection-artwork.js';
 import { appendArtwork, el, iconButton, sourceBadge } from './ui-elements.js';
 import { icon } from './vendor-ui.js';
+import { libraryTrackRows, moveLibraryTrack, playlistOccurrences, removeLibraryTracks } from './library-order.js';
 
 function setLibraryTab(tab) {
   state.activeLibraryTab = tab;
@@ -14,6 +15,47 @@ function setLibraryTab(tab) {
   });
   els.libPanelPlaylists.hidden = tab !== 'playlists';
   els.libPanelLiked.hidden = tab !== 'liked';
+  document.getElementById('libPanelDevice').hidden = tab !== 'device';
+}
+
+function libraryButton(label, callback) {
+  const button = el('button', 'btn btn-secondary', label);
+  button.type = 'button';
+  button.onclick = callback;
+  return button;
+}
+
+// Display controls reorder only the projection; stored playlist order changes
+// exclusively through explicit move operations in Manage mode.
+function createTrackToolbar(host, label, originalLabel, onChange) {
+  const wrapper = el('div', 'library-track-toolbar');
+  const search = el('input', 'library-track-filter');
+  search.type = 'search';
+  search.maxLength = 120;
+  search.placeholder = 'Search ' + label.toLowerCase();
+  search.setAttribute('aria-label', 'Search ' + label);
+  search.dir = 'auto';
+  const sort = el('select', 'library-track-sort');
+  sort.setAttribute('aria-label', 'Sort ' + label);
+  for (const [value, title] of [
+    ['original', originalLabel], ['title', 'Title A-Z'], ['artist', 'Artist A-Z'], ['album', 'Album A-Z'],
+    ['shortest', 'Shortest first'], ['longest', 'Longest first']
+  ]) {
+    const option = el('option', '', title);
+    option.value = value;
+    sort.append(option);
+  }
+  const status = el('p', 'library-track-status');
+  status.setAttribute('role', 'status');
+  wrapper.append(search, sort, status);
+  host.before(wrapper);
+  search.addEventListener('input', onChange);
+  sort.addEventListener('change', onChange);
+  return { wrapper, search, sort, status,
+    rows: tracks => libraryTrackRows(tracks, search.value, sort.value),
+    reset() { search.value = ''; sort.value = 'original'; },
+    isOriginal: () => !search.value.trim() && sort.value === 'original'
+  };
 }
 
 export function createLibraryView({ player, buildTrackRow, setView, onCollectionsChanged, openCollection, getCatalog }) {
@@ -22,11 +64,196 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
   const sort = document.getElementById('mobileLibrarySort');
   const mobile = matchMedia('(max-width: 819px)');
   let alphabetical = false;
+  let deviceTracks = [];
+  let deviceReady = false;
+  let playlistId = null;
+  let editing = false;
+  const selected = new Set();
+  const deviceHost = document.getElementById('alphaDevice');
+  const importLabel = document.querySelector('.library-import-button');
+  importLabel?.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      document.getElementById('alphaImport').click();
+    }
+  });
+
+  const deviceTools = createTrackToolbar(deviceHost, 'On Device', 'Stored order', renderDeviceTracks);
+  const likedTools = createTrackToolbar(els.likedSongsList, 'Favorites', 'Recently liked', () => renderFavorites(els.likedSongsList, likedTools));
+  const libraryLikedTools = createTrackToolbar(els.libraryLikedList, 'Favorites', 'Recently liked', () => renderFavorites(els.libraryLikedList, libraryLikedTools));
+  const playlistTools = createTrackToolbar(els.playlistTracksList, 'playlist', 'Playlist order', renderPlaylistTracks);
+  const manageBar = el('div', 'playlist-manage-bar');
+  const manage = libraryButton('Manage playlist', () => {
+    editing = !editing;
+    selected.clear();
+    renderPlaylistTracks();
+  });
+  manage.setAttribute('aria-pressed', 'false');
+  const selectVisible = libraryButton('Select visible', () => {
+    const pl = currentPlaylist();
+    if (!pl) return;
+    for (const { track } of playlistTools.rows(pl.tracks)) selected.add(track.occurrenceId);
+    renderPlaylistTracks();
+  });
+  const clearSelected = libraryButton('Clear selection', () => {
+    selected.clear();
+    renderPlaylistTracks();
+  });
+  const removeSelected = libraryButton('Remove selected', () => {
+    const pl = currentPlaylist();
+    if (!pl || !selected.size) return;
+    if (!confirm('Remove ' + selected.size + ' selected track(s) from this playlist? Local audio files will be kept.')) return;
+    savePlaylistTracks(pl, removeLibraryTracks(pl.tracks, selected));
+  });
+  const destination = el('select');
+  destination.setAttribute('aria-label', 'Destination playlist');
+  const moveSelected = libraryButton('Move selected', () => transferSelected(true));
+  const addSelected = libraryButton('Copy selected', () => transferSelected(false));
+  destination.addEventListener('change', () => {
+    moveSelected.disabled = addSelected.disabled = !selected.size || !destination.value;
+  });
+  const manageStatus = el('p', 'library-track-status');
+  manageStatus.setAttribute('role', 'status');
+  const editorActions = el('div', 'playlist-manage-actions');
+  editorActions.append(selectVisible, clearSelected, removeSelected, destination, addSelected, moveSelected, manageStatus);
+  editorActions.hidden = true;
+  manageBar.append(manage, editorActions);
+  els.playlistTracksList.before(manageBar);
+
+  function renderDeviceTracks() {
+    const rows = deviceTools.rows(deviceTracks);
+    deviceTools.status.textContent = deviceReady ? rows.length + ' of ' + deviceTracks.length + ' local files' : 'Loading local files...';
+    deviceHost.replaceChildren(...rows.map(({ track }) => buildTrackRow(track, {
+      artworkFallback: false,
+      renderCredits: sub => sub.append(el('span', '', track.artist || 'Unknown artist'), el('span', 'source-badge', 'On device'))
+    })));
+    if (!rows.length) deviceHost.append(el('div', 'empty-box', !deviceReady ? 'Loading local library...' :
+      deviceTracks.length ? 'No matching local files.' : 'Import audio to add songs stored on this device.'));
+  }
+
+  function setDeviceTracks(tracks) {
+    // This is the imported-file directory, not the separate favorites list.
+    deviceTracks = Array.isArray(tracks) ? tracks.filter(track => track?.sourceType === 'device') : [];
+    deviceReady = true;
+    renderDeviceTracks();
+  }
+
+  function renderFavorites(host, tools) {
+    const rows = tools.rows(state.likedTracks);
+    tools.status.textContent = rows.length + ' of ' + state.likedTracks.length + ' favorites';
+    host.replaceChildren(...rows.map(({ track }) => buildTrackRow(track)));
+    if (!rows.length) host.append(el('div', 'empty-box', state.likedTracks.length ? 'No matching favorites.' :
+      'Tap the heart icon to add favorites. Favorites are not necessarily stored audio files.'));
+  }
+
+  function currentPlaylist() {
+    return state.playlists.find(pl => pl.id === state.activePlaylistId);
+  }
+
+  function savePlaylistTracks(playlist, tracks) {
+    return onCollectionsChanged({ playlists: state.playlists.map(list => list === playlist ? { ...list, tracks } : list) }, true);
+  }
+
+  function transferSelected(move) {
+    const source = currentPlaylist();
+    const target = state.playlists.find(playlist => playlist.id === destination.value && playlist !== source);
+    if (!source || !target || !selected.size) return;
+    const additions = source.tracks.filter(track => selected.has(track.occurrenceId))
+      .map(({ occurrenceId, ...track }) => track);
+    const playlists = state.playlists.map(playlist => {
+      if (playlist === target) return { ...target, tracks: playlistOccurrences([...target.tracks, ...additions]) };
+      if (playlist === source && move) return { ...source, tracks: removeLibraryTracks(source.tracks, selected) };
+      return playlist;
+    });
+    if (onCollectionsChanged({ playlists }, true)) {
+      selected.clear();
+      renderPlaylistTracks();
+    }
+  }
+
+  function updateManageStatus(rows, pl) {
+    manage.setAttribute('aria-pressed', String(editing));
+    manage.textContent = editing ? 'Done' : 'Manage playlist';
+    editorActions.hidden = !editing;
+    selectVisible.disabled = !rows.length;
+    clearSelected.disabled = removeSelected.disabled = !selected.size;
+    const previousTarget = destination.value;
+    const placeholder = el('option', '', 'Choose playlist');
+    placeholder.value = '';
+    destination.replaceChildren(placeholder, ...state.playlists.filter(list => list !== pl).map(list => {
+      const option = el('option', '', list.name);
+      option.value = list.id;
+      return option;
+    }));
+    if ([...destination.options].some(option => option.value === previousTarget)) destination.value = previousTarget;
+    moveSelected.disabled = addSelected.disabled = !selected.size || !destination.value;
+    manageStatus.textContent = selected.size + ' selected. ' +
+      (playlistTools.isOriginal() ? 'Use arrows to change saved order.' : 'Clear search and use Playlist order to reorder.');
+    playlistTools.status.textContent = rows.length + ' of ' + pl.tracks.length +
+      ' tracks. Search and sort change the display only.';
+  }
+
+  function renderPlaylistTracks() {
+    const pl = currentPlaylist();
+    if (!pl) return;
+    pl.tracks = playlistOccurrences(pl.tracks);
+    const ids = new Set(pl.tracks.map(track => track.occurrenceId));
+    for (const id of selected) if (!ids.has(id)) selected.delete(id);
+    const rows = playlistTools.rows(pl.tracks);
+    updateManageStatus(rows, pl);
+    els.playlistViewSummary.textContent = pl.tracks.length + ' song(s) · Saved locally';
+    const list = els.playlistTracksList;
+    list.replaceChildren();
+    if (!rows.length) {
+      list.append(el('div', 'empty-box', pl.tracks.length ? 'No matching tracks.' :
+        'This playlist is empty. Use Add to playlist on a song to add it here.'));
+      return;
+    }
+    for (const { track, index } of rows) {
+      const row = buildTrackRow(track, {
+        onRemoveFromContext: () => {
+          const actual = pl.tracks.findIndex(item => item.occurrenceId === track.occurrenceId);
+          if (actual < 0 || !confirm('Remove this track from the playlist? Local audio files will be kept.')) return;
+          savePlaylistTracks(pl, pl.tracks.filter(item => item.occurrenceId !== track.occurrenceId));
+        }
+      });
+      if (!editing) {
+        list.append(row);
+        continue;
+      }
+      const wrapper = el('div', 'playlist-edit-row');
+      const controls = el('div', 'playlist-edit-controls');
+      const checkbox = el('input', 'playlist-select-track');
+      checkbox.type = 'checkbox';
+      checkbox.checked = selected.has(track.occurrenceId);
+      checkbox.setAttribute('aria-label', 'Select ' + (track.title || 'track'));
+      checkbox.onchange = () => {
+        if (checkbox.checked) selected.add(track.occurrenceId);
+        else selected.delete(track.occurrenceId);
+        updateManageStatus(rows, pl);
+      };
+      const move = delta => {
+        if (!playlistTools.isOriginal()) return;
+        const actual = pl.tracks.findIndex(item => item.occurrenceId === track.occurrenceId);
+        const tracks = [...pl.tracks];
+        if (moveLibraryTrack(tracks, actual, actual + delta)) savePlaylistTracks(pl, tracks);
+      };
+      const up = iconButton('arrow-up', 'Move ' + track.title + ' up', () => move(-1));
+      const down = iconButton('arrow-down', 'Move ' + track.title + ' down', () => move(1));
+      up.disabled = !playlistTools.isOriginal() || index === 0;
+      down.disabled = !playlistTools.isOriginal() || index === pl.tracks.length - 1;
+      controls.append(checkbox, up, down);
+      wrapper.append(row, controls);
+      list.append(wrapper);
+    }
+  }
+
+  renderDeviceTracks();
 
   function renderMobileRows() {
     const savedArt = el('span', 'mobile-saved-art', icon('heart', { filled: true }));
     const savedInfo = el('span', 'mobile-row-info');
-    savedInfo.append(el('strong', '', 'Saved tracks'), el('small', '', state.likedTracks.length + ' songs'));
+    savedInfo.append(el('strong', '', 'Favorites'), el('small', '', state.likedTracks.length + ' songs'));
     saved.replaceChildren(savedArt, savedInfo, el('span', 'mobile-row-tail', '›'));
     const tab = state.activeLibraryTab;
     const entries = [];
@@ -40,7 +267,7 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
           open: () => openCollection(kind, collection) });
       }
     }
-    if (tab !== 'artists') {
+    if (tab === 'playlists' || tab === 'albums') {
       for (const playlist of state.playlists) {
         const album = playlist.kind === 'album';
         if (tab === 'albums' && !album) continue;
@@ -82,7 +309,8 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
         groups.append(line);
       } else groups.append(row);
     }
-    groups.hidden = tab === 'liked';
+    groups.hidden = tab === 'liked' || tab === 'device';
+    sort.disabled = tab === 'device' || tab === 'liked';
   }
 
   document.addEventListener('musicy-history', () => {
@@ -166,55 +394,33 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
     }
 
     // Library Liked Tab
-    els.libLikedSummary.textContent = `${state.likedTracks.length} liked song(s)`;
-    els.libraryLikedList.innerHTML = '';
-    if (state.likedTracks.length === 0) {
-      els.libraryLikedList.appendChild(el('div', 'empty-box', 'Tap the heart icon on any track to save it to Liked Songs.'));
-    } else {
-      state.likedTracks.forEach((t) => els.libraryLikedList.appendChild(buildTrackRow(t)));
-    }
+    els.libLikedSummary.textContent = state.likedTracks.length + ' favorites';
+    renderFavorites(els.libraryLikedList, libraryLikedTools);
+    renderDeviceTracks();
 
   }
 
   function renderLikedView() {
-    els.likedViewSummary.textContent = `${state.likedTracks.length} song(s) • ${state.accountName ? 'Saved to account' : 'Saved locally'}`;
-    els.likedSongsList.innerHTML = '';
-    if (state.likedTracks.length === 0) {
-      els.likedSongsList.appendChild(el('div', 'empty-box', 'Tap the heart icon on any track to save it to Liked Songs.'));
-      return;
-    }
-    state.likedTracks.forEach((t) => els.likedSongsList.appendChild(buildTrackRow(t)));
+    els.likedViewSummary.textContent = state.likedTracks.length + ' favorites · Saved references, not necessarily local audio';
+    renderFavorites(els.likedSongsList, likedTools);
   }
 
   function renderPlaylistDetail() {
-    const pl = state.playlists.find((p) => p.id === state.activePlaylistId);
+    const pl = currentPlaylist();
     if (!pl) {
       setView('library');
       return;
     }
+    if (playlistId !== pl.id) {
+      playlistId = pl.id;
+      playlistTools.reset();
+      editing = false;
+      selected.clear();
+    }
     els.playlistViewTitle.textContent = pl.name;
     els.playlistViewArt.replaceChildren(icon('music'));
     appendArtwork(els.playlistViewArt, playlistArtwork(pl));
-    els.playlistViewSummary.textContent = `${pl.tracks.length} song(s) • ${state.accountName ? 'Saved to account' : 'Saved locally'}`;
-    els.playlistTracksList.innerHTML = '';
-
-    if (pl.tracks.length === 0) {
-      els.playlistTracksList.appendChild(
-        el('div', 'empty-box', 'This playlist is empty. Use the Add to playlist button on a song to add it here.')
-      );
-      return;
-    }
-
-    pl.tracks.forEach((t, idx) => {
-      els.playlistTracksList.appendChild(
-        buildTrackRow(t, {
-          onRemoveFromContext: () => {
-            pl.tracks.splice(idx, 1);
-            onCollectionsChanged();
-          }
-        })
-      );
-    });
+    renderPlaylistTracks();
   }
 
   els.pillTabs.forEach(tab => tab.addEventListener('click', () => {
@@ -222,5 +428,5 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
     renderMobileRows();
   }));
 
-  return { renderSidebarPlaylists, updateSidebarSelection, renderLibraryView, renderLikedView, renderPlaylistDetail };
+  return { renderSidebarPlaylists, updateSidebarSelection, renderLibraryView, renderLikedView, renderPlaylistDetail, setDeviceTracks };
 }

@@ -1,4 +1,5 @@
 import { isAlbumatyTrack, loadAlbumatyTrack } from './catalog.js';
+import { metadataSources } from './search-metadata.js';
 import { appendArtwork, appendSourceBadge, el } from './ui-elements.js';
 
 export function trackArtist(track, catalog) {
@@ -29,13 +30,13 @@ export function createSearchTrackRow({ buildTrackRow, openCollection, getCatalog
     const artist = trackArtist(track, getCatalog());
     const artistName = track.artist || artist?.title;
     const albumName = track.album?.replace(/^(?:[اأإ]لبوم|Album)\s+/iu, '');
-    const album = albumName && albumatyId.test(track.albumId || '')
+    const album = albumName && (albumatyId.test(track.albumId || '') || /^yt-[\w-]+$/.test(track.albumId || ''))
       ? { id: track.albumId, title: albumName, artworkUrl: track.artworkUrl }
       : undefined;
     sub.replaceChildren();
     if (artistName) sub.append(credit(artistName, 'artist', artist, openCollection));
     if (albumName) sub.append(credit(albumName, 'album', album, openCollection));
-    appendSourceBadge(sub, track.sourceLabel && 'Catalog · '+track.sourceLabel);
+    for (const source of metadataSources(track)) appendSourceBadge(sub, source);
     if (loaded || !isAlbumatyTrack(track) || (artist && (album || track.creditsChecked))) return;
 
     const load = el('button', 'track-credit-link', 'Track details');
@@ -71,7 +72,7 @@ export function createSearchTrackRow({ buildTrackRow, openCollection, getCatalog
 
   return (track) => {
     const known = details.get(track.id);
-    const result = known || track;
+    const result = known ? { ...track, ...known, metadataSources: metadataSources(track) } : track;
     return buildTrackRow(result, {
       artworkFallback: false,
       onChoose,

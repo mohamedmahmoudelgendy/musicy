@@ -1,4 +1,6 @@
-import { phoneticKey, searchKey } from './search-keys.js';
+import { artistRoute, normalizeArtistRef, registerYouTubeArtistAlias, resolveArtist } from './artist-identity.js';
+import { withTimeout } from './abort.js';
+import { combineArtistDirectories, mergeDirectoryRecordings } from './artist-directory.js';
 const apiOrigin = '';
 
 const ALBUMATY_TRACK_ID = /^albumaty-(\d{1,10})$/;
@@ -38,83 +40,215 @@ function albumatyTrack({ id, title, artist, artistId, album, albumId, duration, 
   };
 }
 
-export async function searchCatalog(query, signal, intent) {
-  const term = intent ? [intent.title,intent.artist.title].filter(Boolean).join(' ') : query;
-  const globalSearch = async () => {
-    const response = await fetch('/api/global/search?' + new URLSearchParams({q:term}), {signal});
-    if (!response.ok) throw new Error('Global catalog unavailable');
-    return response.json();
-  };
-  if (!/\p{Script=Arabic}/u.test(term)) return globalSearch();
-  const params = new URLSearchParams({q:intent?.title || term,include:'collections'});
-  const [local,global] = await Promise.allSettled([requestAlbumaty('search?'+params,signal),globalSearch()]);
-  if (local.status==='rejected' && global.status==='rejected') throw global.reason;
-  const a = local.value || {};
-  const g = global.value || {};
-  return {artists:[...(a.collections?.artists || []),...(g.artists || [])],
-    albums:[...(a.collections?.albums || []),...(g.albums || [])],
-    songs:{tracks:[...(a.tracks || []).map(albumatyTrack),...(g.songs?.tracks || [])]}};
+let searchRequestId = 0;
+export async function searchCatalog(query, signal, intent, onPartial = () => {}, { submit = true } = {}) {
+  const requestId = ++searchRequestId;
+  const sources = [{ name: 'YouTube Music', load: async () => {
+    const response = await fetch('/api/global/search?' + new URLSearchParams({q:query}), {signal});
+    if (!response.ok) throw Object.assign(new Error('Global catalog unavailable'), {status: response.status});
+    const data = await response.json();
+    return data;
+  }}];
+  const arabic = /\p{Script=Arabic}/u;
+  const albumatyQuery = arabic.test(query) ? (arabic.test(intent?.title || '') ? intent.title : query)
+    : !intent?.title && arabic.test(intent?.artist?.title || '') ? intent.artist.title : submit ? query : '';
+  if (albumatyQuery) {
+    const params = new URLSearchParams({q:albumatyQuery,include:'collections'});
+    sources.push({ name: 'Albumaty', load: async () => {
+      const data = await requestAlbumaty('search?'+params, signal);
+      return { artists: (data.collections?.artists || []).map(artist => ({ ...artist, sourceLabel: 'Albumaty' })),
+        albums: (data.collections?.albums || []).map(album => ({ ...album, sourceLabel: 'Albumaty' })),
+        songs: { tracks: (data.tracks || []).map(albumatyTrack) } };
+    }});
+  }
+  const results = new Map();
+  const diagnostics = [];
+  const states = Object.fromEntries(sources.map(source => [source.name, 'loading']));
+  function combined() {
+    const rows = sources.map(source => results.get(source.name)).filter(Boolean);
+    return { artists: rows.flatMap(row => row.artists || []),
+      albums: rows.flatMap(row => row.albums || []),
+      songs: { tracks: rows.flatMap(row => row.songs?.tracks || []) },
+      sourceStates: { ...states }, diagnostics: [...diagnostics],
+      categoryStates: Object.fromEntries([...results].filter(([, row]) => row.categoryStates)
+        .map(([source, row]) => [source, row.categoryStates])) };
+  }
+  await Promise.all(sources.map(async source => {
+    const started = performance.now();
+    try {
+      const data = await source.load();
+      if (signal.aborted) return;
+      results.set(source.name, data);
+      states[source.name] = Object.values(data.categoryStates || {}).some(value => !['ready','empty'].includes(value))
+        ? 'partial' : (data.artists?.length || data.albums?.length || data.songs?.tracks?.length) ? 'ready' : 'empty';
+    } catch (error) {
+      if (signal.aborted) return;
+      states[source.name] = error.status === 429 ? 'limited' : 'unavailable';
+    }
+    const data = results.get(source.name);
+    for (const [category, rows] of Object.entries({ artists: data?.artists, albums: data?.albums, songs: data?.songs?.tracks })) {
+      diagnostics.push({ requestId, source: source.name, category, elapsedMs: performance.now() - started,
+        queryVariant: source.name === 'Albumaty' && albumatyQuery !== query ? 'verified-alias-or-title' : 'original',
+        status: data?.categoryStates?.[category] || states[source.name], returnedCount: rows?.length || 0 });
+    }
+    if (!signal.aborted && results.size) onPartial(combined());
+  }));
+  signal.throwIfAborted();
+  if (!results.size) throw Object.assign(new Error('All metadata sources unavailable'), {
+    status: Object.values(states).includes('limited') ? 429 : 503, sourceStates: { ...states }
+  });
+  return combined();
 }
 
 export async function loadAlbumatyCollection(kind,item,signal) {
   if (kind !== 'artist') {
-    let lastError;
-    for (const id of new Set([item.id,...(item.sourceIds || [])])) {
-      signal.throwIfAborted();
-      try {
-        const page=await single(kind,{...item,id},signal);
-        if (page.tracks.length) return page;
-      } catch (error) {lastError=error;}
-    }
-    if (lastError) throw lastError;
-    return {albums:[],tracks:[]};
+    const ids = [...new Set([item.id, ...(item.sourceIds || [])].filter(Boolean))];
+    const pages = await Promise.allSettled(ids.map(id => single(kind, { ...item, id }, signal)));
+    signal.throwIfAborted();
+    const available = pages.filter(page => page.status === 'fulfilled').map(page => page.value);
+    if (!available.length && pages.length) throw pages[0].reason;
+    return { albums: [], tracks: mergeDirectoryRecordings(...available.map(page => page.tracks || [])),
+      artworkUrl: available.find(page => page.artworkUrl)?.artworkUrl,
+      incomplete: available.length !== pages.length };
   }
-  const ids = item.externalIds ||= {};
-  const resource = ids.spotify ? 'https://open.spotify.com/artist/'+ids.spotify :
-    ids.youtube ? 'https://www.youtube.com/channel/'+ids.youtube : '';
-  const identity = resource ? fetch('/api/identity?'+new URLSearchParams({resource}),{signal})
-    .then(r=>r.ok?r.json():{}).catch(()=>({})) : Promise.resolve({});
-  if (!ids.youtube && (ids.albumaty || ids.musicbrainz)) {
-    const names = [item.title,...(item.aliases || [])].map(searchKey);
-    const query = item.aliases?.[0] || item.title;
-    const data = await fetch('/api/global/search?'+new URLSearchParams({q:query}),{signal})
-      .then(r=>r.json()).catch(()=>({}));
-    const hits = (data.artists || []).filter(a=>names.includes(searchKey(a.title)));
-    if (hits.length===1) ids.youtube=hits[0].externalIds.youtube;
-  }
-  const mb = await identity;
+  return loadArtistDirectory(item, signal);
+}
+
+export async function resolveArtistLinks(item, signal) {
+  const artist = resolveArtist(item);
+  const ids = Object.fromEntries(artist.refs.map(ref => [ref.provider, ref.rawId]));
+  if (ids.musicbrainz && ids.youtube) return artist;
+  const resource = ids.spotify ? 'https://open.spotify.com/artist/' + ids.spotify
+    : ids.youtube ? 'https://www.youtube.com/channel/' + ids.youtube : '';
+  if (!resource) return artist;
+  const result = await fetch('/api/identity?' + new URLSearchParams({ resource }), { signal })
+    .then(response => response.ok ? response.json() : {}).catch(() => ({}));
   signal.throwIfAborted();
-  if (mb.mbid) {
-    ids.musicbrainz=mb.mbid;
-    item.aliases=[...new Set([...(item.aliases || []),...mb.aliases])];
-    if (mb.youtube) ids.youtube=mb.youtube;
+  if (!result?.mbid) return resolveArtist(artist);
+  const confirmed = Object.entries({ youtube: result.youtube, musicbrainz: result.mbid, spotify: result.spotify })
+    .map(([provider, id]) => normalizeArtistRef(id, provider, 'MusicBrainz relationship')).filter(Boolean);
+  const resolved = resolveArtist(artist, confirmed);
+  if (resolved.refs.some(ref => ref.provider === 'musicbrainz' && ref.rawId === result.mbid)) {
+    resolved.aliases = [...new Set([...resolved.aliases, ...(result.aliases || []).filter(alias => typeof alias === 'string')])];
   }
-  const keys=[...new Set([item.id,ids.albumaty,ids.youtube && 'yt-'+ids.youtube,ids.musicbrainz && 'mb-'+ids.musicbrainz].filter(Boolean))];
-  const responses=await Promise.allSettled([...keys.map(id=>single(kind,{...item,id},signal)),single('artist',{id:'au-'+(item.aliases?.find(n=>/^[a-z]/i.test(n)) || item.title)},signal)]);
-  const dirs=responses.filter(r=>r.status==='fulfilled').map(r=>r.value).filter(d=>d.albums?.length || d.tracks?.length);
-  if (!dirs.length) throw Error('Artist unavailable');
-  const releases=new Map();
-  const signature = title => phoneticKey(searchKey(title).replace(/غ/g,'gh')).replace(/ /g,'');
-  const isArabic = title => /\p{Script=Arabic}/u.test(title);
-  const signatures=new Map();
-  for (const dir of dirs) for (const album of dir.albums) {
-    const signatureKey=signature(album.title)+'|'+album.year;
-    const group=signatures.get(signatureKey) || new Set();
-    group.add(searchKey(album.title));
-    signatures.set(signatureKey,group);
+  return resolved;
+}
+
+const routeMatches = (ref, page) => ref.provider === page.provider &&
+  normalizeArtistRef(page.rawId, page.provider)?.rawId === ref.rawId;
+
+export function isFreshArtistDirectory(item, directory, now = Date.now()) {
+  const refs = resolveArtist(item)?.refs.filter(artistRoute) || [];
+  const coverage = directory?.coverage || [];
+  if (!refs.length || !refs.every(ref => coverage.some(page => routeMatches(ref, page)))) return false;
+  return coverage.every(page => ['ready', 'empty', 'partial'].includes(page.status) &&
+    now >= page.asOf && now - page.asOf < 900_000);
+}
+
+export async function loadArtistDirectory(item, signal, onPartial = () => {}, previous) {
+  let artist = resolveArtist(item);
+  const directories = new Map();
+  for (const directory of previous?.sourceDirectories || []) {
+    const rawId = directory.rawId || previous.coverage?.find(page => page.provider === directory.provider)?.rawId;
+    if (artist.refs.some(ref => routeMatches(ref, { provider: directory.provider, rawId }))) {
+      directories.set(directory.provider, { ...directory, rawId });
+    }
   }
-  for (const dir of dirs) for (const album of dir.albums) {
-    const signatureKey=signature(album.title)+'|'+album.year;
-    const names=signatures.get(signatureKey);
-    const translated=album.year && names?.size===2 && new Set([...names].map(isArabic)).size===2;
-    const key=(translated ? signatureKey : searchKey(album.title)+'|'+(album.year || ''))+'|'+(album.edition || '');
-    const prior=releases.get(key);
-    if (prior) prior.sourceIds.push(album.id);
-    else releases.set(key,{...album,sourceIds:[album.id],artist:item.title,artistId:item.artistId});
+  const statuses = new Map();
+  for (const status of previous?.coverage || []) {
+    if (!directories.has(status.provider)) continue;
+    const list = statuses.get(status.provider) || [];
+    list.push(status);
+    statuses.set(status.provider, list);
   }
-  return {tracks:[...new Map(dirs.flatMap(d=>d.tracks).map(t=>[t.id,t])).values()],
-    albums:[...releases.values()],artworkUrl:dirs.find(d=>d.artworkUrl)?.artworkUrl,
-    relatedArtists: dirs.flatMap(directory => directory.relatedArtists || [])};
+  const requests = new Map();
+  let learnedChannel = false;
+  const snapshot = () => ({ ...combineArtistDirectories(artist, [...directories.values()], [...statuses.values()].flat()),
+    sourceDirectories: [...directories.values()] });
+  function start(ref) {
+    const id = artistRoute(ref);
+    if (id === undefined || requests.has(ref.provider)) return;
+    statuses.set(ref.provider, [{ provider: ref.provider, rawId: ref.rawId, section: 'directory', status: 'pending' }]);
+    requests.set(ref.provider, (async () => {
+      try {
+        const providerSignal = withTimeout(signal, 22_000);
+        const directory = await single('artist', { ...artist, id }, providerSignal);
+        providerSignal.throwIfAborted();
+        if (ref.provider === 'youtube' && registerYouTubeArtistAlias(ref.rawId, directory.youtubeChannelId)) {
+          learnedChannel = true;
+          artist = resolveArtist(artist);
+        }
+        const sourceLabel = { youtube: 'YouTube Music', musicbrainz: 'MusicBrainz', albumaty: 'Albumaty' }[ref.provider];
+        const albums = (directory.albums || []).map(album => ({ ...album, sourceLabel: album.sourceLabel || sourceLabel }));
+        const tracks = directory.tracks || [];
+        const current = directories.get(ref.provider);
+        const validPages = current?.pages || {};
+        const ordered = [...(directory.coverage || [
+          { section: 'albums', status: albums.length ? 'ready' : 'empty' },
+          { section: 'songs', status: tracks.length ? 'ready' : 'empty' }
+        ])].map(page => ({ ...page, provider: ref.provider, rawId: ref.rawId, asOf: Date.now() }));
+        statuses.set(ref.provider, ordered);
+        directories.set(ref.provider, { ...directory, pages: validPages, provider: ref.provider, rawId: ref.rawId,
+          albums: [...new Map([...Object.entries(validPages).filter(([section]) => section !== 'songs').flatMap(([, rows]) => rows),
+            ...albums].map(row => [row.id, row])).values()],
+          tracks: [...new Map([...(validPages.songs || []), ...tracks].map(row => [row.id, row])).values()] });
+      } catch (error) {
+        if (signal.aborted) return;
+        statuses.set(ref.provider, [{ provider: ref.provider, rawId: ref.rawId, section: 'directory',
+          status: error.status === 429 ? 'limited' : 'unavailable', asOf: Date.now() }]);
+      }
+      if (!signal.aborted) onPartial(snapshot());
+    })());
+  }
+  for (const ref of artist.refs) start(ref);
+  const enrichSignal = withTimeout(signal, 5_000);
+  try {
+    const enriched = await resolveArtistLinks(artist, enrichSignal);
+    artist = resolveArtist(enriched);
+  } catch {
+    signal.throwIfAborted();
+  }
+  for (const ref of artist.refs) start(ref);
+  await Promise.all(requests.values());
+  signal.throwIfAborted();
+  if (learnedChannel && !artist.refs.some(ref => ref.provider === 'musicbrainz')) {
+    try {
+      artist = await resolveArtistLinks(artist, withTimeout(signal, 5_000));
+    } catch {
+      signal.throwIfAborted();
+    }
+    for (const ref of artist.refs) start(ref);
+    await Promise.all(requests.values());
+  }
+  signal.throwIfAborted();
+  return snapshot();
+}
+
+export async function loadArtistPage(item, directory, coverage, signal) {
+  if (coverage.provider !== 'youtube' || !coverage.nextCursor) return directory;
+  const url = '/api/global/artist/' + encodeURIComponent(coverage.rawId) + '?' + new URLSearchParams({ cursor: coverage.nextCursor });
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw Object.assign(new Error('Artist page unavailable'), { status: response.status });
+  const page = await response.json();
+  signal.throwIfAborted();
+  if (page.section !== coverage.section || !Array.isArray(page.items)) throw Error('Invalid artist page');
+  const { items } = page;
+  const status = ['ready', 'empty', 'partial'].includes(page.status) ? page.status : 'partial';
+  const nextCursor = typeof page.nextCursor === 'string' && page.nextCursor !== coverage.nextCursor
+    ? page.nextCursor : null;
+  const sourceDirectories = directory.sourceDirectories.map(source => {
+    if (source.provider !== coverage.provider) return source;
+    const pages = source.pages || {};
+    const rows = items.map(row => ({ ...row, sourceLabel: 'YouTube Music' }));
+    const field = coverage.section === 'songs' ? 'tracks' : 'albums';
+    return { ...source, [field]: [...new Map([...(source[field] || []), ...rows].map(row => [row.id, row])).values()],
+      pages: { ...pages, [coverage.section]: [...new Map([...(pages[coverage.section] || []), ...rows]
+        .map(row => [row.id, row])).values()] } };
+  });
+  const next = directory.coverage.map(entry => entry.provider === coverage.provider && entry.section === coverage.section
+    ? { ...entry, status, nextCursor, asOf: Date.now(), totalKnown: Number.isFinite(page.totalKnown) ? page.totalKnown : null }
+    : entry);
+  return { ...combineArtistDirectories(item, sourceDirectories, next), sourceDirectories };
 }
 
 async function single(kind,item,signal) {
@@ -134,7 +268,7 @@ async function single(kind,item,signal) {
   }
   if (String(item.id).startsWith('yt-')) {
     const r = await fetch('/api/global/'+kind+'/'+encodeURIComponent(item.id.slice(3)),{signal});
-    if (!r.ok) throw new Error('Collection unavailable');
+    if (!r.ok) throw Object.assign(new Error('Collection unavailable'), { status: r.status });
     return r.json();
   }
   const { tracks, albums = [], artworkUrl } = await requestAlbumaty(

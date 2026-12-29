@@ -10,7 +10,11 @@ export function recordingVersion(track) {
   const titleVersion = versionedQuery(track.title).variant;
   const albumQualifier = /\([^()]+\)\s*$/.exec(track.album || '')?.[0];
   const albumVersion = versionedQuery(albumQualifier || track.album || '').variant;
-  const versions = [track.variant, titleVersion, albumVersion].filter(Boolean).join(' ').split(' ');
+  const versions = [track.variant, titleVersion, albumVersion].filter(Boolean).join(' ').split(' ').filter(Boolean);
+  if (versions.some(version => ['acoustic', 'instrumental', 'radio-edit', 'sped-up', 'slowed', 'demo'].includes(version))) {
+    const legacyEdit = versions.indexOf('edit');
+    if (legacyEdit >= 0) versions.splice(legacyEdit, 1);
+  }
   return [...new Set(versions)].sort().join(' ');
 }
 
@@ -22,19 +26,27 @@ export function durationMatches(left, right) {
 export function matchCatalogRecording(candidate, recordings, findArtist) {
   if (!candidate.verifiedIsrc && !candidate.artist) return undefined;
   const matches = [];
+  const verified = [];
   for (const track of recordings) {
+    if (candidate.sourceType === 'device' || track.sourceType === 'device') continue;
     if (recordingVersion(candidate) !== recordingVersion(track)) continue;
     if (candidate.verifiedIsrc && track.verifiedIsrc) {
-      if (candidate.verifiedIsrc === track.verifiedIsrc) return track;
+      if (candidate.verifiedIsrc === track.verifiedIsrc) verified.push(track);
       continue;
     }
+    if (!durationMatches(candidate.duration, track.duration)) continue;
+    if (candidate.sourceType && candidate.sourceType === track.sourceType && candidate.id !== track.id) continue;
     if (!overlap(titles(candidate), titles(track))) continue;
-    if (candidate.artistId && track.artistId && candidate.artistId !== track.artistId) continue;
-    if (overlap(credits(candidate, findArtist(candidate.artistId)), credits(track, findArtist(track.artistId)))) {
+    const candidateArtist = findArtist(candidate.artistId);
+    const trackArtist = findArtist(track.artistId);
+    if ((candidate.artistId || track.artistId) && !(candidate.artistId && candidate.artistId === track.artistId) &&
+        !(candidateArtist && candidateArtist === trackArtist)) continue;
+    if (overlap(credits(candidate, candidateArtist), credits(track, trackArtist))) {
       matches.push(track);
     }
   }
-  return matches.length === 1 ? matches[0] : undefined;
+  const preferred = verified.length ? verified : matches;
+  return preferred.length === 1 ? preferred[0] : undefined;
 }
 
 export function verifyRecordingDetails(expected, details, artist) {

@@ -3,21 +3,34 @@ import { els } from './app-dom.js';
 import { persist, state } from './app-state.js';
 import { bindPreferences } from './preferences.js';
 import { isCatalogTrack } from './catalog.js';
+import { catalogStore } from './catalog-store.js';
+import { importFile } from './device.js';
 import { makeId } from './ids.js';
 import { renderMobileHome } from './mobile-home.js';
 import { bindMobilePlayer } from './mobile-player.js';
 import { resolveRecording } from './offline-audio.js';
+import { installNetworkPolicy, networkMode } from './network-policy.js';
 import { createLibraryView } from './library-view.js';
+import { bindLibraryTools } from './library-tools.js';
 import { Playback } from './playback.js';
 import { bindPlayerControls, updateVolumeUI } from './player-controls.js';
 import { createPlaylistDialogs } from './playlist-dialogs.js';
 import { bindQueueControls, renderQueues } from './queue-view.js';
 import { trackArtist } from './search-track-row.js';
 import { createSearchView } from './search-view.js';
-import { loadSavedAppState } from './storage.js';
+import { loadSavedAppState, privateHistoryEnabled, reconcileDeviceTracks } from './storage.js';
+import { createSleepTimer } from './sleep-timer.js';
 import { createTrackContextMenu } from './track-context-menu.js';
 import { createTrackViews } from './track-views.js';
+import { refreshArtworkImages } from './ui-elements.js';
 import * as playerView from './player-view.js';
+
+installNetworkPolicy();
+
+const sleepTimer = createSleepTimer({
+  selected: () => state.queue[state.currentIndex]?.uid || state.queue[state.currentIndex]?.id,
+  pause: () => els.audioEl.pause()
+});
 
 const player = new Playback({
   state,
@@ -26,7 +39,22 @@ const player = new Playback({
   persist,
   onQueueChanged: () => renderQueues(player, trackContextMenu),
   onPlayed: addToRecent,
-  loadTrack: resolveRecording
+  beforeTrackEnd: () => sleepTimer.poll(true),
+  sleepSetting: () => sleepTimer.getSetting(),
+  sleepHandoff: () => sleepTimer.clear(),
+  loadTrack: async (track, signal) => {
+    if (networkMode() !== 'offline') return resolveRecording(track, signal);
+    const { catalogStore } = await import('./catalog-store.js');
+    const { loadLocalCatalog } = await import('./local-catalog.js');
+    const catalog = await loadLocalCatalog().catch(() => null);
+    const ids = new Set([track.recordingId, catalog?.recording(track.id)?.recordingId, 'recording:' + track.id].filter(Boolean));
+    for (const id of ids) {
+      const stored = await catalogStore.file(id).catch(() => null);
+      signal.throwIfAborted();
+      if (stored?.blob && !stored.temporary) return stored;
+    }
+    throw new DOMException('Offline-only mode: attach or import a local audio file first.', 'NotAllowedError');
+  }
 });
 
 const trackContextMenu = createTrackContextMenu({ player, toggleLike, openPlaylistPicker });
@@ -64,6 +92,7 @@ function openPlaylistPicker(track) {
 }
 
 bindQueueControls(player);
+document.addEventListener('musicy-language', () => renderQueues(player, trackContextMenu));
 bindPlayerControls(player, { toggleLike, openPlaylistPicker });
 bindMobilePlayer({ audio: els.audioEl, openQueue: () => {
   setView('queue');
@@ -100,53 +129,79 @@ function setView(viewName, playlistId = null) {
 function toggleLike(track) {
   if (!isCatalogTrack(track)) return;
   const idx = state.likedTracks.findIndex((t) => t.id === track.id);
-  if (idx >= 0) {
-    state.likedTracks.splice(idx, 1);
-  } else {
-    state.likedTracks.unshift({ ...track });
-  }
-  saveCollections();
+  const likedTracks = [...state.likedTracks];
+  if (idx >= 0) likedTracks.splice(idx, 1);
+  else likedTracks.unshift({ ...track });
+  saveCollections({ likedTracks });
 }
 
 function saveAlbum(name, tracks, coverUrl, collection) {
   const playlist = { id: makeId('pl'), name, tracks, coverUrl, kind: 'album', collectionId: collection?.id, artist: collection?.artist };
-  state.playlists.push(playlist);
-  saveCollections();
-  setView('playlist', playlist.id);
+  if (saveCollections({ playlists: [...state.playlists, playlist] })) setView('playlist', playlist.id);
 }
 
-const savingAudio = new Set();
-
-let libraryAudioIds = new Set();
-
-function refreshLibraryAudioSet() {
-  const tracks = [...state.likedTracks, ...state.playlists.flatMap(playlist => playlist.tracks)];
-  const newTracks = tracks.filter(track => !libraryAudioIds.has(track.id));
-  libraryAudioIds = new Set(tracks.map(track => track.id));
-  return newTracks;
-}
-
-async function saveLibraryAudio() {
-  const tracks = refreshLibraryAudioSet();
-  if (!tracks.length) return;
-  const { downloadRecording } = await import('./device.js');
-  for (const track of tracks) {
-    if (!['ytmusic', 'albumaty', 'mbcatalog'].includes(track.sourceType) || savingAudio.has(track.id)) continue;
-    savingAudio.add(track.id);
-    try { await downloadRecording(track, { temporary: true }); }
-    catch { /* The library entry remains available. */ }
-    finally { savingAudio.delete(track.id); }
-  }
-}
-
-function saveCollections() {
-  saveLibraryAudio().catch(()=>{});
-  persist();
+// Library operations save metadata only. Audio import or attachment is explicit.
+let undoPlaylistToast, undoPlaylistTimeout;
+function saveCollections(changes, undo = false) {
+  const previous = state.playlists;
+  const activeId = state.activePlaylistId;
+  if (!persist(undefined, changes)) return false;
   renderAllCollections();
   playerView.updateDeckLikeButton();
+  if (undo && changes?.playlists) {
+    const applied = state.playlists;
+    undoPlaylistToast?.remove();
+    clearTimeout(undoPlaylistTimeout);
+    const notice = document.createElement('div');
+    notice.className = 'account-sync-notice';
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'btn btn-secondary';
+    action.textContent = 'Undo playlist change';
+    const status = document.createElement('span');
+    status.setAttribute('role', 'status');
+    status.textContent = 'Playlist updated. ';
+    notice.append(status, action);
+    document.body.append(notice);
+    undoPlaylistToast = notice;
+    action.onclick = () => {
+      if (state.playlists !== applied) {
+        status.textContent = 'The library has changed. Undo expired.';
+        action.remove();
+      } else if (saveCollections({ playlists: previous })) {
+        notice.remove();
+        if (previous.some(playlist => playlist.id === activeId)) setView('playlist', activeId);
+      } else status.textContent = 'Unable to undo the change.';
+    };
+    undoPlaylistTimeout = setTimeout(() => notice.remove(), 12_000);
+  }
+  return true;
 }
 
+document.addEventListener('musicy-library-imported', event => {
+  if (event.detail.settingsRestored) {
+    els.audioEl.volume = state.volume;
+    els.audioEl.muted = state.muted;
+    updateVolumeUI();
+    playerView.updateRepeatUI(player);
+  }
+  renderAllCollections();
+  playerView.updateDeckLikeButton();
+});
+document.addEventListener('musicy-network-policy', () => {
+  if (networkMode() === 'offline') player.stopOnlinePlayback();
+  renderAllCollections();
+  renderQueues(player, trackContextMenu);
+  player.refreshSelectionView();
+  refreshArtworkImages();
+});
+document.addEventListener('musicy-artwork-policy', () => {
+  refreshArtworkImages();
+  playerView.updateDeckArtwork(state.queue[state.currentIndex]);
+});
+
 function addToRecent(track) {
+  if (privateHistoryEnabled()) return;
   const playedAt = Date.now();
   state.recentTracks = [{ ...track, playedAt }, ...state.recentTracks.filter(t => t.id !== track.id && playedAt - t.playedAt < HISTORY_AGE)].slice(0, 8);
   for (const kind of ['artist', 'album']) {
@@ -208,11 +263,16 @@ els.closeInstallDialog.addEventListener('click', () => els.installDialog.close()
 els.confirmInstallDialog.addEventListener('click', () => els.installDialog.close());
 
 async function init() {
+  const device = await showDevice().catch(() => {
+    notice.textContent = 'Could not read the On Device library.';
+    return null;
+  });
   const saved = loadSavedAppState();
   if (saved) {
     state.volume = saved.volume;
     state.muted = saved.muted;
     state.repeatMode = saved.repeatMode;
+    state.shuffleOrder = saved.shuffleOrder;
     state.likedTracks = saved.likedTracks;
     const now = Date.now();
     state.recentTracks = saved.recentTracks
@@ -221,16 +281,17 @@ async function init() {
     state.playlists = saved.playlists || [];
     state.queue = saved.queue;
     state.currentIndex = saved.currentIndex;
-    refreshLibraryAudioSet();
+    if (device) Object.assign(state, reconcileDeviceTracks(state, device.tracks, device.deleted));
     if (state.recentTracks.length !== saved.recentTracks.length || saved.recentTracks.some(track => !Number.isFinite(track.playedAt))) {
       persist(saved.lastPosition);
     }
     playerView.updateRepeatUI(player);
 
     if (state.currentIndex >= 0 && state.queue[state.currentIndex]) {
-      await player.loadAndPlayIndex(state.currentIndex, false, saved.lastPosition || 0);
+      player.restoreSelection(saved.lastPosition || 0);
     } else {
       playerView.updateDeckUI(null);
+      if (saved.currentIndex >= 0) persist(0);
     }
   } else {
     playerView.updateDeckUI(null);
@@ -245,10 +306,26 @@ async function init() {
   // Local listening uses the browser guest library.
 
   if ('serviceWorker' in navigator) {
-    if (navigator.serviceWorker.controller) {
-      navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), {once:true});
+    const serviceWorkers = navigator.serviceWorker;
+    if (navigator.userAgent.includes('MusicyAndroid')) {
+      // The Android shell ships its offline assets with each APK.
+      serviceWorkers.getRegistration('./').then(registration => registration?.unregister()).catch(() => {});
+      return;
     }
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    serviceWorkers.register('./sw.js').then(registration => {
+      const showUpdate = () => {
+        if (!serviceWorkers.controller) return;
+        const message = document.querySelector('#musicyWebUpdateNotice');
+        if (message) message.hidden = false;
+      };
+      if (registration.waiting) showUpdate();
+      registration.addEventListener('updatefound', () => {
+        const worker = registration.installing;
+        worker?.addEventListener('statechange', () => {
+          if (worker.state === 'installed') showUpdate();
+        });
+      });
+    }).catch(() => {});
   }
 }
 
@@ -283,25 +360,56 @@ bindPreferences({
   recentTracks: () => state.recentTracks, removeRecentTrack,
   recentSearches: search.historyItems, removeRecentSearch: search.removeHistoryEntry
 });
+bindLibraryTools(els.audioEl, sleepTimer);
 const notice=document.querySelector('#alphaNotice');
 async function showDevice() {
-  const {catalogStore}=await import('./catalog-store.js');
-  const dirs=await catalogStore.directories();
-  const files=dirs.filter(d=>d.id.startsWith('device-')).flatMap(d=>d.directory.tracks);
-  document.querySelector('#alphaDevice').replaceChildren(...files.map(t=>trackViews.buildTrackRow(t)));
+  const device = await catalogStore.deviceLibrary();
+  library.setDeviceTracks(device.tracks);
+  return device;
 }
-document.querySelector('#alphaImport').onchange=async event=>{
-  const {importFile}=await import('./device.js');
-  let saved=0; let failed=0;
-  for(const file of event.target.files){try{await importFile(file);saved++;}catch{failed++;}}
-  notice.textContent=' Imported: '+saved+(failed?' Â· Failed: '+failed:'');
-  event.target.value=''; await showDevice();
-};
-showDevice().catch(()=>{});
+document.addEventListener('musicy-device-library-changed', event => {
+  const { tracks, deleted } = event.detail;
+  const selected = state.queue[state.currentIndex];
+  Object.assign(state, reconcileDeviceTracks(state, tracks, deleted));
+  player.refreshDeviceLibrary(selected);
+  renderAllCollections();
+  playerView.updateDeckLikeButton();
+  showDevice().catch(() => { notice.textContent = 'Could not refresh the On Device list.'; });
+});
+const importInput = document.querySelector('#alphaImport');
+importInput.addEventListener('change', async () => {
+  const files = Array.from(importInput.files || []);
+  importInput.value = '';
+  if (!files.length) return;
+  importInput.disabled = true;
+  notice.textContent = 'Importing local audio…';
+  let saved = 0, failed = 0, duplicates = 0;
+  const failures = new Set();
+  try {
+    for (const file of files) {
+      try {
+        const track = await importFile(file);
+        if (track.alreadyImported) duplicates++;
+        else saved++;
+      } catch (error) {
+        failed++;
+        failures.add(error?.name === 'QuotaExceededError' ? 'Not enough app storage.' : error?.message || 'Could not import an audio file.');
+      }
+    }
+    notice.textContent = [
+      `${saved} imported`, `${duplicates} already imported`, `${failed} failed`, ...failures
+    ].join(' · ');
+    await showDevice();
+  } catch {
+    notice.textContent += ' Could not refresh the On Device list.';
+  } finally {
+    importInput.disabled = false;
+  }
+});
 init().then(async () => {
   const { loadLocalCatalog } = await import('./local-catalog.js');
   const catalog = await loadLocalCatalog().catch(() => null);
   migrateListeningHistory(state.recentTracks, catalog);
   const { discover } = await import('./discovery.js');
-  await discover(player, state, trackViews.buildTrackRow, album => search.openFromLibrary('album', album));
+  await discover(player, state, trackViews.buildTrackRow, album => search.openFromLibrary('album', album), setView);
 });

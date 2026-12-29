@@ -1,10 +1,19 @@
+import { translate as t } from './interface-preferences.js';
 import { els } from './app-dom.js';
 import { state } from './app-state.js';
 import { updateTrackPlayButton, updateTransportAvailability } from './player-view.js';
+import { metadataSources } from './search-metadata.js';
 import { appendSourceBadge, el, iconButton } from './ui-elements.js';
 
 export function renderQueues(player, trackContextMenu) {
   updateTransportAvailability(player);
+  for (const button of [els.shuffleQueueBtn, els.mobileShuffleBtn, els.playerShuffleBtn]) {
+    if (!button) continue;
+    button.setAttribute('aria-pressed', String(player.shuffleActive));
+    const label = t(player.shuffleActive ? 'Restore upcoming order' : 'Shuffle upcoming queue');
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
   const count = state.queue.length;
   els.queueCountLabel.textContent = `(${count})`;
   els.mobQueueCount.textContent = String(count);
@@ -12,7 +21,7 @@ export function renderQueues(player, trackContextMenu) {
   const buildInto = (container) => {
     container.innerHTML = '';
     if (count === 0) {
-      container.appendChild(el('div', 'empty-box', 'Your queue is empty. Search for a song or open a playlist.'));
+      container.appendChild(el('div', 'empty-box', t('Your queue is empty. Search for a song or open a playlist.')));
       return;
     }
 
@@ -34,7 +43,7 @@ export function renderQueues(player, trackContextMenu) {
         updateTrackPlayButton(idxBtn, !els.audioEl.paused && !els.audioEl.ended);
       } else {
         idxBtn.textContent = String(idx + 1);
-        idxBtn.title = `Play ${item.title}`;
+        idxBtn.title = t('Play {track}', { track: item.title });
         idxBtn.setAttribute('aria-label', idxBtn.title);
       }
       idxBtn.addEventListener('click', () => {
@@ -44,10 +53,14 @@ export function renderQueues(player, trackContextMenu) {
       });
 
       const meta = el('div', 'queue-meta');
-      meta.appendChild(el('div', 'queue-title', item.title));
+      const title = el('div', 'queue-title', item.title);
+      title.dir = 'auto';
+      meta.appendChild(title);
       const sub = el('div', 'queue-sub');
-      sub.append(el('span', '', item.artist));
-      appendSourceBadge(sub, item.sourceLabel);
+      const artist = el('span', '', item.artist);
+      artist.dir = 'auto';
+      sub.append(artist);
+      metadataSources(item).forEach(label => appendSourceBadge(sub, label));
       meta.appendChild(sub);
 
       top.append(idxBtn, meta);
@@ -56,13 +69,13 @@ export function renderQueues(player, trackContextMenu) {
       const actions = el('div', 'queue-item-actions');
       const moveGrp = el('div', 'queue-head-btns');
       const options = { className: 'q-btn icon-action' };
-      const upBtn = iconButton('arrow-up', 'Move up in queue', () => player.moveQueueItem(idx, idx - 1), options);
+      const upBtn = iconButton('arrow-up', t('Move up in queue'), () => player.moveQueueItem(idx, idx - 1), options);
       upBtn.disabled = idx === 0;
-      const downBtn = iconButton('arrow-down', 'Move down in queue', () => player.moveQueueItem(idx, idx + 1), options);
+      const downBtn = iconButton('arrow-down', t('Move down in queue'), () => player.moveQueueItem(idx, idx + 1), options);
       downBtn.disabled = idx === state.queue.length - 1;
       moveGrp.append(upBtn, downBtn);
 
-      const remBtn = iconButton('close', `Remove ${item.title} from queue`, () => player.removeQueueItem(idx), options);
+      const remBtn = iconButton('close', t('Remove {track} from queue', { track: item.title }), () => player.removeQueueItem(idx), options);
 
       actions.append(moveGrp, remBtn);
       card.appendChild(actions);
@@ -77,8 +90,8 @@ export function renderQueues(player, trackContextMenu) {
 export function bindQueueControls(player) {
   els.shuffleQueueBtn.addEventListener('click', () => player.shuffleQueue());
   els.mobileShuffleBtn.addEventListener('click', () => player.shuffleQueue());
-  els.clearQueueBtn.addEventListener('click', () => player.clearQueue());
-  els.mobileClearBtn.addEventListener('click', () => player.clearQueue());
+  els.clearQueueBtn.addEventListener('click', () => { if (confirm(t('Clear the playback queue? Likes and playlists will not change.'))) player.clearQueue(); });
+  els.mobileClearBtn.addEventListener('click', () => { if (confirm(t('Clear the playback queue? Likes and playlists will not change.'))) player.clearQueue(); });
   els.toggleQueueBtn.addEventListener('click', () => {
     const collapsed = els.appShell.classList.toggle('queue-collapsed');
     els.toggleQueueBtn.setAttribute('aria-expanded', String(!collapsed));

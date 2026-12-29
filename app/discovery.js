@@ -1,17 +1,46 @@
 import { searchKey } from './search-keys.js';
 import { libraryHistory, sameCollection, trackCollection } from './collection-history.js';
 import { loadLocalCatalog } from './local-catalog.js';
-import { el } from './ui-elements.js';
+import { el, setArtworkImage } from './ui-elements.js';
+import { withTimeout } from './abort.js';
+import { decideRequest, networkMode } from './network-policy.js';
+import { chartEntries, chartFeedKey, createChartFeedStore, feedMessage } from './chart-feed.js';
+import { chartCoverSources } from './chart-artwork.js';
+import { translate as t } from './interface-preferences.js';
 
-export async function discover(player, state, buildTrackRow, search) {
-  const catalog = await loadLocalCatalog();
+export async function discover(player, state, buildTrackRow, search, setView) {
+  const catalog = await loadLocalCatalog().catch(() => null);
   const host = document.querySelector('#alphaMixes');
-  const english = await fetch('./global-seed.json').then(r => r.json());
+  const seed = await fetch('./global-seed.json').then(r => r.json()).catch(() => []);
+  const english = Array.isArray(seed) ? seed : [];
   const cards = el('div', 'alpha-mixes');
-  const list = el('div', 'alpha-mix-list');
+  const mixPage = document.querySelector('#viewMix');
+  const mixTitle = mixPage.querySelector('#mixTitle');
+  const mixStatus = mixPage.querySelector('#mixStatus');
+  const mixPlay = mixPage.querySelector('#mixPlay');
+  const list = mixPage.querySelector('#mixTracks');
+  const stage = document.querySelector('#mainStage');
+  let homeScrollTop = 0;
+  let openedMix = null;
+  function rememberHomePosition() {
+    if (state.activeView === 'home') homeScrollTop = stage.scrollTop;
+  }
+  function returnHome(button) {
+    setView('home');
+    stage.scrollTop = homeScrollTop;
+    button?.focus({ preventScroll: true });
+  }
+  mixPlay.onclick = () => {
+    if (openedMix?.tracks.length) player.playTrackList(openedMix.tracks, true);
+  };
+  mixPage.querySelector('#mixBack').onclick = () => {
+    if (typeof setView !== 'function') return;
+    returnHome(Array.from(cards.children).find(button => button.dataset.mixName === openedMix?.name) || cards.firstElementChild);
+  };
   const charts = el('div', 'alpha-chart-lists');
-  const chartHeading = el('h2', '', 'Charts & trending');
-  chartHeading.hidden = true;
+  const chartHeading = el('h2', '', t('Charts & trending'));
+  chartHeading.dataset.message = 'Charts & trending';
+  chartHeading.hidden = false;
   function mix(lists) {
     const interleaved = Array.from({ length: 8 }, (_, index) => lists.map(tracks => tracks[index])).flat().filter(Boolean);
     return [...new Map(interleaved.filter(track => track.playable !== false)
@@ -20,26 +49,36 @@ export async function discover(player, state, buildTrackRow, search) {
 
   function card(name, tracks, artworkUrl) {
     const button = el('button', 'alpha-mix');
+    button.type = 'button';
+    button.dataset.mixName = name;
     const image = el('img');
-    image.src = artworkUrl || tracks.find(track => track.artworkUrl)?.artworkUrl || './sonora-hero.webp';
+    const candidate = artworkUrl || tracks.find(track => track.artworkUrl)?.artworkUrl || './sonora-hero.webp';
+    image.loading = 'lazy';
+    setArtworkImage(image, candidate, './sonora-hero.webp');
     image.alt = '';
-    button.append(image, el('strong', '', name), el('small', '', tracks.length + ' tracks'));
+    button.append(image, el('strong', '', t(name)), el('small', '', t('{count} tracks', { count: tracks.length })));
     button.onclick = () => {
-      const play = el('button', 'btn btn-primary', 'Play mix');
-      play.onclick = () => player.playTrackList(tracks, true);
-      list.replaceChildren(el('h2', '', name), play, ...tracks.map(track => buildTrackRow(track)));
-      list.scrollIntoView({ block: 'nearest' });
+      if (typeof setView !== 'function') return;
+      rememberHomePosition();
+      openedMix = { name, tracks: [...tracks] };
+      mixTitle.textContent = t(name);
+      mixStatus.textContent = t('{count} tracks', { count: tracks.length });
+      mixPlay.disabled = !tracks.length;
+      list.replaceChildren(...tracks.map(track => buildTrackRow(track)));
+      setView('mix');
+      mixTitle.focus({ preventScroll: true });
     };
     return button;
   }
 
   function artistTracks(artist) {
-    const directory = catalog.directory(artist.id) || catalog.directory(catalog.artist(artist.artistId)?.id);
+    const directory = catalog?.directory(artist.id) || catalog?.directory(catalog?.artist(artist.artistId)?.id);
     const global = english.find(item => (item.tracks || []).some(track => track.artistId && track.artistId === artist.artistId));
     return directory?.tracks?.length ? directory.tracks : global?.tracks || artist.tracks;
   }
 
-  const heading = el('h2', '', 'Made for you');
+  const heading = el('h2', '', t('Made for you'));
+  heading.dataset.message = 'Made for you';
   function renderPersonal() {
     const now = Date.now();
     const score = artist => artist.plays.reduce((total, time) => total + 2 ** (-(now - time) / (7 * 86400000)), 0);
@@ -59,60 +98,210 @@ export async function discover(player, state, buildTrackRow, search) {
   }
 
   const refreshInterval = 15 * 60 * 1000;
-  const feeds = new Map();
-  let refreshAfter = 0;
-  let refreshing = false;
+  const feeds = createChartFeedStore(feed, { ttl: refreshInterval });
+  const page = document.querySelector('#viewChart');
+  const title = page.querySelector('#chartTitle');
+  const source = page.querySelector('#chartSource');
+  const status = page.querySelector('#chartStatus');
+  const refresh = page.querySelector('#chartRefresh');
+  const rows = page.querySelector('#chartRows');
+  const pageCover = page.querySelector('#chartCover');
+  const chartButtons = new Map();
+  let renderedRows;
+  let renderedLanguage;
+  let selected = null;
+  let selectedDescriptor = null;
   let favoriteKey = '';
   let favoriteUntil = 0;
   let favoriteReleases = [];
   let favoriteRequest;
 
-  async function feed(path) {
-    const response = await fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(25000) });
+  async function feed(path, signal = new AbortController().signal) {
+    if (networkMode() === 'offline') throw new Error('Offline mode');
+    const response = await fetch(path, { cache: 'no-store', signal: withTimeout(signal, 25000) });
     if (!response.ok) throw new Error('Discovery feed unavailable');
     return response.json();
   }
 
-  function renderCharts() {
-    const trending = feeds.get('explore')?.trending || [];
-    const remotePlaylists = ['EG', 'ZZ'].flatMap(key => feeds.get(key)?.playlists || []);
-    const playlists = [...new Map(remotePlaylists.map(playlist => [playlist.title, playlist])).values()];
-    if (trending.length) playlists.unshift({ title: 'Trending now', tracks: trending });
-    chartHeading.hidden = !playlists.length;
-    charts.replaceChildren(...playlists.map(playlist => card(playlist.title, playlist.tracks, playlist.artworkUrl)));
+  function chartCoverIcon() {
+    const icon = el('span', 'chart-cover-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.append(el('span'), el('span'), el('span'));
+    return icon;
   }
 
-  async function refreshDiscovery() {
-    if (refreshing || document.hidden || state.activeView !== 'home' || Date.now() < refreshAfter) return;
-    refreshing = true;
-    const results = await Promise.allSettled([
-      feed('/api/global/explore'),
-      feed('/api/global/browse?section=charts&key=EG'),
-      feed('/api/global/browse?section=charts&key=ZZ')
-    ]);
-    const keys = ['explore', 'EG', 'ZZ'];
-    for (const [index, result] of results.entries()) {
-      if (result.status === 'fulfilled') feeds.set(keys[index], result.value);
+  pageCover.prepend(chartCoverIcon());
+
+  function renderCharts() {
+    const focused = charts.contains(document.activeElement) ? document.activeElement.dataset.chartId : null;
+    const entries = chartEntries(feeds);
+    const current = new Set(entries.map(chart => chart.id));
+    for (const [id, controls] of chartButtons) {
+      if (current.has(id)) continue;
+      controls.button.remove();
+      chartButtons.delete(id);
     }
-    if (results.some(result => result.status === 'fulfilled')) {
+    for (const [index, chart] of entries.entries()) {
+      const record = feeds.get(chartFeedKey(chart));
+      let controls = chartButtons.get(chart.id);
+      if (!controls) {
+        const button = el('button', 'alpha-mix alpha-chart-card');
+        button.type = 'button';
+        button.dataset.chartId = chart.id;
+        const cover = el('span', 'alpha-chart-art');
+        cover.dataset.chartRegion = chart.key;
+        const image = el('img');
+        image.alt = '';
+        const badge = el('span', 'chart-cover-badge', chart.badge);
+        badge.setAttribute('aria-hidden', 'true');
+        cover.append(chartCoverIcon(), image, badge);
+        const label = el('strong');
+        const count = el('small');
+        button.append(cover, label, count);
+        button.onclick = () => openChart(chart.id);
+        controls = { button, image, label, count };
+        chartButtons.set(chart.id, controls);
+      }
+      const { button, image, label, count } = controls;
+      setArtworkImage(image, chartCoverSources(chart));
+      label.textContent = chart.providerTitle === chart.title ? chart.title : t(chart.title);
+      count.textContent = chart.tracks.length ? t('{count} tracks', { count: chart.tracks.length }) :
+        t(record.pending ? 'Loading…' : 'View chart');
+      if (charts.children[index] !== button) charts.insertBefore(button, charts.children[index] || null);
+    }
+    if (focused && state.activeView === 'home') Array.from(charts.children).find(button => button.dataset.chartId === focused)?.focus({ preventScroll: true });
+    if (state.activeView === 'chart' && selected) renderChartPage();
+  }
+
+  function renderChartPage() {
+    const chart = chartEntries(feeds).find(entry => entry.id === selected) || selectedDescriptor;
+    if (!chart) return;
+    const record = feeds.get(chartFeedKey(chart));
+    title.textContent = chart.providerTitle === chart.title ? chart.title : t(chart.title);
+    source.textContent = chart.source + (chart.providerTitle && chart.providerTitle !== chart.title
+      ? ' · ' + chart.providerTitle : '');
+    pageCover.dataset.chartRegion = chart.key;
+    pageCover.querySelector('.chart-cover-badge').textContent = chart.badge;
+    setArtworkImage(pageCover.querySelector('img'), chartCoverSources(chart));
+    status.textContent = feedMessage(record, chart.tracks.length, networkMode() === 'offline', Date.now(), refreshInterval);
+    refresh.disabled = record.pending || networkMode() === 'offline';
+    refresh.textContent = t(record.pending ? 'Loading…' : record.error ? 'Retry' : 'Refresh');
+    const language = document.documentElement.lang;
+    if (chart.tracks.length && renderedRows === chart.tracks && renderedLanguage === language) return;
+    renderedRows = chart.tracks;
+    renderedLanguage = language;
+    rows.replaceChildren(...chart.tracks.map((track, index) => {
+      // Chart pages present provider metadata only. They never trigger audio transfers.
+      const row = el('li', 'chart-metadata-row');
+      const rank = el('span', 'chart-rank', String(index + 1));
+      const cover = el('span', 'chart-row-cover');
+      const image = el('img');
+      image.alt = '';
+      setArtworkImage(image, track.artworkUrl);
+      cover.append(image);
+      const info = el('div', 'chart-track-info');
+      const name = el('strong', '', track.title || t('Unknown title'));
+      const artist = el('small', '', track.artist || t('Unknown artist'));
+      name.dir = artist.dir = 'auto';
+      info.append(name, artist);
+      if (track.sourceLabel) info.append(el('small', 'chart-track-source', track.sourceLabel));
+      row.append(rank, cover, info);
+      return row;
+    }));
+    if (!chart.tracks.length && !record.pending) {
+      const message = el('li', 'chart-empty', t(networkMode() === 'offline'
+        ? 'There is no cached chart for this session.' : 'No matching chart entries available.'));
+      rows.append(message);
+    }
+  }
+
+  function refreshSource(chart, force = false) {
+    if (document.hidden || decideRequest({ kind: 'metadata' }).decision !== 'allow') return;
+    const promise = feeds.refresh(chartFeedKey(chart), { force });
+    renderCharts();
+    return promise.then(() => {
+      renderCharts();
+      renderReleases();
+    });
+  }
+
+  function openChart(id) {
+    const chart = chartEntries(feeds).find(entry => entry.id === id);
+    if (!chart || typeof setView !== 'function') return;
+    rememberHomePosition();
+    selected = id;
+    selectedDescriptor = { ...chart, tracks: [] };
+    setView('chart');
+    renderChartPage();
+    title.focus({ preventScroll: true });
+    refreshSource(chart);
+  }
+  page.querySelector('#chartBack').onclick = () => {
+    if (typeof setView === 'function') returnHome(Array.from(charts.children).find(button => button.dataset.chartId === selected) || charts.firstElementChild);
+  };
+  refresh.onclick = () => {
+    const chart = chartEntries(feeds).find(entry => entry.id === selected) || selectedDescriptor;
+    if (chart) refreshSource(chart, true);
+  };
+
+  async function refreshDiscovery() {
+    if (document.hidden || state.activeView !== 'home'
+      || decideRequest({ kind: 'metadata', trigger: 'background' }).decision !== 'allow') return;
+    const pending = [];
+    for (const key of ['explore', 'EG', 'ZZ']) {
+      const record = feeds.get(key);
+      const before = record.promise;
+      const promise = feeds.refresh(key, { background: true });
+      if (!record.pending || before === promise) continue;
+      pending.push(promise.then(() => {
+        renderCharts();
+        if (key === 'explore') renderReleases();
+      }));
+    }
+    if (pending.length) {
       renderCharts();
       renderReleases();
     }
     refreshFavoriteReleases();
-    refreshAfter = Date.now() + (results.every(result => result.status === 'fulfilled') ? refreshInterval : 60_000);
-    refreshing = false;
+    await Promise.all(pending);
   }
 
-  host.replaceChildren(heading, cards, chartHeading, charts, list);
+  host.replaceChildren(heading, cards, chartHeading, charts);
   renderPersonal();
+  renderCharts();
+  renderReleases();
   document.addEventListener('musicy-history', event => {
-    if (event.detail === 'removed') list.replaceChildren();
+    if (event.detail === 'removed' && openedMix) {
+      openedMix = null;
+      mixPlay.disabled = true;
+      mixStatus.textContent = t('Listening history changed. Go back to open your updated mix.');
+      list.replaceChildren();
+    }
     renderPersonal();
     refreshFavoriteReleases();
     renderReleases();
   });
   document.addEventListener('visibilitychange', refreshDiscovery);
   document.addEventListener('musicy-home', refreshDiscovery);
+  document.addEventListener('musicy-language', () => {
+    if (openedMix) {
+      mixTitle.textContent = t(openedMix.name);
+      mixStatus.textContent = t('{count} tracks', { count: openedMix.tracks.length });
+    }
+    renderPersonal();
+    renderCharts();
+    renderReleases();
+  });
+  document.addEventListener('musicy-network-policy', () => {
+    if (decideRequest({ kind: 'metadata', trigger: 'background' }).decision !== 'allow') {
+      feeds.cancel({ onlyBackground: networkMode() !== 'offline' });
+      favoriteRequest?.controller.abort();
+    }
+    renderPersonal();
+    renderCharts();
+    renderReleases();
+    refreshDiscovery();
+  });
   setInterval(refreshDiscovery, 60_000);
   await refreshDiscovery();
   function activeListeners() {
@@ -120,25 +309,29 @@ export async function discover(player, state, buildTrackRow, search) {
   }
 
   function musicBrainzId(artist) {
-    return artist.externalIds?.musicbrainz || catalog.artist(artist.artistId || artist.id)?.externalIds?.musicbrainz;
+    return artist.externalIds?.musicbrainz || catalog?.artist(artist.artistId || artist.id)?.externalIds?.musicbrainz;
   }
 
   function refreshFavoriteReleases() {
+    if (state.activeView !== 'home' || document.hidden
+      || decideRequest({ kind: 'metadata', trigger: 'background' }).decision !== 'allow') return;
     const ids = [...new Set(activeListeners().map(musicBrainzId).filter(Boolean))].slice(0, 3).sort();
     const key = ids.join(',');
     if (key === favoriteKey && (favoriteRequest || Date.now() < favoriteUntil)) return;
     if (favoriteKey !== key) favoriteReleases = [];
     favoriteKey = key;
     if (!ids.length) {
+      favoriteRequest?.controller.abort();
       favoriteRequest = undefined;
       return;
     }
-    const request = {};
+    const request = { controller: new AbortController() };
+    favoriteRequest?.controller.abort();
     favoriteRequest = request;
     const query = new URLSearchParams(ids.map(id => ['artist', id]));
-    feed('/api/global/artist-releases?' + query).then(data => {
+    feed('/api/global/artist-releases?' + query, request.controller.signal).then(data => {
       if (favoriteRequest !== request) return;
-      favoriteReleases = data.releases;
+      favoriteReleases = Array.isArray(data.releases) ? data.releases.filter(item => typeof item?.title === 'string') : [];
       favoriteUntil = Date.now() + refreshInterval;
       renderReleases();
     }).catch(() => {
@@ -149,7 +342,7 @@ export async function discover(player, state, buildTrackRow, search) {
   }
 
   function renderReleases() {
-    const releases = [...favoriteReleases, ...(feeds.get('explore')?.releases || [])];
+    const releases = [...favoriteReleases, ...(feeds.get('explore').data?.releases || [])];
     const releaseSection = document.querySelector('#mobileNewReleases');
     const artists = activeListeners();
     const plays = artists.flatMap(artist => artist.plays.map(() => artist.title));
@@ -157,10 +350,10 @@ export async function discover(player, state, buildTrackRow, search) {
     const prefersArabic = plays.length ? plays.filter(isArabic).length * 2 >= plays.length : null;
     const names = new Set(artists.flatMap(artist => [artist.title, ...(artist.aliases || [])]).map(searchKey));
     const ids = new Set(artists.flatMap(artist => [
-      artist.externalIds?.youtube || catalog.artist(artist.artistId || artist.id)?.externalIds?.youtube,
+      artist.externalIds?.youtube || catalog?.artist(artist.artistId || artist.id)?.externalIds?.youtube,
       musicBrainzId(artist)
     ]).filter(Boolean));
-    const similar = artists.flatMap(artist => catalog.directory(artist.id)?.relatedArtists || []);
+    const similar = artists.flatMap(artist => catalog?.directory(artist.id)?.relatedArtists || []);
     const similarIds = new Set(similar.map(artist => artist.id).filter(Boolean));
     const similarNames = new Set(similar.map(artist => searchKey(artist.name)));
     const credits = album => album.credits?.length ? album.credits : [{ name: album.artist || '' }];
@@ -180,18 +373,38 @@ export async function discover(player, state, buildTrackRow, search) {
       selected.push(album);
       if (selected.length === 4) break;
     }
-    releaseSection.hidden = !selected.length;
-    releaseSection.replaceChildren(el('h2', '', 'New releases'));
+    releaseSection.hidden = false;
+    releaseSection.toggleAttribute('data-has-releases', selected.length > 0);
+    const releaseFeed = feeds.get('explore');
+    const releaseStatus = el('p', 'chart-note', t(releaseFeed.pending ? 'Loading new releases…'
+      : networkMode() === 'offline' ? (selected.length ? 'Offline · Showing last loaded releases.' : 'Offline · No loaded releases.')
+      : releaseFeed.error ? (selected.length ? 'Refresh failed · Showing previous releases.' : 'New releases unavailable.')
+      : !selected.length ? 'No releases loaded.' : ''));
+    releaseStatus.setAttribute('role', 'status');
+    const loadReleases = el('button', 'btn btn-secondary', t(releaseFeed.error ? 'Retry releases' : selected.length ? 'Refresh releases' : 'Load releases'));
+    loadReleases.type = 'button';
+    loadReleases.disabled = releaseFeed.pending || networkMode() === 'offline';
+    loadReleases.onclick = () => {
+      const chart = chartEntries(feeds).find(entry => entry.key === 'explore');
+      if (chart) {
+        const work = refreshSource(chart, true);
+        renderReleases();
+        return work;
+      }
+    };
+    releaseSection.replaceChildren(el('h2', '', t('New releases')), releaseStatus, loadReleases);
     for (const album of selected) {
       const row = el('button', 'mobile-library-row');
       row.type = 'button';
       const artwork = el('img');
       const artist = artists.find(entry => searchKey(entry.title) === searchKey(credits(album)[0].name)
         || musicBrainzId(entry) === credits(album)[0].id && Boolean(credits(album)[0].id));
-      artwork.src = album.artworkUrl || artist?.artworkUrl || './sonora-hero.webp';
+      const candidate = album.artworkUrl || artist?.artworkUrl || './sonora-hero.webp';
+      artwork.loading = 'lazy';
+      setArtworkImage(artwork, candidate, './sonora-hero.webp');
       artwork.alt = '';
       const info = el('span', 'mobile-row-info');
-      info.append(el('strong', '', album.title), el('small', '', [album.artist, 'Album'].filter(Boolean).join(' · ')));
+      info.append(el('strong', '', album.title), el('small', '', [album.artist, t('Album')].filter(Boolean).join(' · ')));
       row.append(artwork, info, el('span', 'mobile-row-tail', '›'));
       row.onclick = () => search(album);
       releaseSection.append(row);

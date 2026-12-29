@@ -148,6 +148,22 @@
   font-size: 1rem;
 }
 
+.device-editor-fields[hidden],
+.device-editor-fields label[hidden] {
+  display: none;
+}
+
+.device-editor-fields label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.device-editor-fields input[type="checkbox"] {
+  min-block-size: auto;
+  inline-size: auto;
+}
+
 .account-submit {
   width: 100%;
   min-height: 44px;

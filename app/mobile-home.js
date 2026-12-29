@@ -23,7 +23,7 @@ export function renderMobileHome(container, state, openView, play) {
       collectionThumbnail(playlistArtwork(playlist), 'mobile-tile-art'), () => openView('playlist', playlist.id))),
     ...recentTracks.slice(0, 4).map(track => tile(track.title, track.artist,
       collectionThumbnail(track.artworkUrl, 'mobile-tile-art'), () => play(track))),
-    tile('Saved tracks', likedTracks.length + ' songs',
+    tile('Favorites', likedTracks.length + ' songs',
       el('span', 'mobile-tile-art mobile-tile-liked', icon('heart', { filled: true })), () => openView('liked')),
     tile('Library', 'Your collection', el('span', 'mobile-tile-art', icon('library')), () => openView('library'))
   ];

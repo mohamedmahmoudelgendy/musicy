@@ -2,24 +2,28 @@ let opening;
 const CACHE_AGE = 7 * 24 * 60 * 60 * 1000;
 const CACHE_BYTES = 150 * 1024 * 1024;
 const cacheStores = ['directories', 'temporaryAudio'];
+const cacheSweepInterval = 15 * 60_000;
+let nextCacheSweep = 0;
+let backgroundSweep;
 const directoryBytes = entry => new TextEncoder().encode(JSON.stringify(entry)).length;
 const policies = {
   directories: { limit: 80, age: entry => entry.directory.fetchedAt, protected: entry => entry.id.startsWith('device-'),
     size: entry => entry.cachedBytes ?? directoryBytes(entry) },
   temporaryAudio: { limit: 30, age: entry => entry.cachedAt, protected: () => false,
-    size: entry => entry.blob?.size || 0 }
+    size: entry => entry.size ?? entry.blob?.size ?? 0 }
 };
 
 function database() {
   if (!opening) {
     opening = new Promise((resolve, reject) => {
-      const request = indexedDB.open('aymmora-identity-catalog', 2);
+      const request = indexedDB.open('aymmora-identity-catalog', 3);
       request.onupgradeneeded = event => {
         if (event.oldVersion < 1) {
           request.result.createObjectStore('directories', { keyPath: 'id' });
           request.result.createObjectStore('files');
         }
-        request.result.createObjectStore('temporaryAudio', { keyPath: 'id' });
+        if (event.oldVersion < 2) request.result.createObjectStore('temporaryAudio', { keyPath: 'id' });
+        if (event.oldVersion < 3) request.result.createObjectStore('deletedDeviceTracks');
       };
       request.onsuccess = () => {
         request.result.onversionchange = () => {
@@ -54,10 +58,11 @@ async function mutate(name, operation) {
 }
 
 function isFresh(entry, policy, now) {
-  return Number.isFinite(policy.age(entry)) && now - policy.age(entry) < CACHE_AGE;
+  const time = policy.age(entry);
+  return Number.isFinite(time) && time <= now && now - time < CACHE_AGE;
 }
 
-function cachePlan(rows, now) {
+export function cachePlan(rows, now) {
   const recent = [];
   const removed = [];
   const protectedRows = [];
@@ -97,12 +102,18 @@ async function maintain(value, { evictBytes = 0 } = {}) {
     let result;
     let readCount = 0;
     let failure;
-    for (const name of cacheStores) {
-      const request = transaction.objectStore(name).getAll();
+    // Imported tracks are discovered by the library's own query and never belong to this cache scan.
+    const queries = [
+      ['directories', IDBKeyRange.upperBound('device-', true)],
+      ['directories', IDBKeyRange.lowerBound('device.')],
+      ['temporaryAudio', undefined]
+    ];
+    for (const [name, range] of queries) {
+      const request = transaction.objectStore(name).getAll(range);
       request.onerror = () => { failure = request.error; };
       request.onsuccess = () => {
         rows.push(...request.result.map(entry => ({ store: name, entry })));
-        if (++readCount !== cacheStores.length) return;
+        if (++readCount !== queries.length) return;
 
         let next = rows;
         if (value) {
@@ -124,7 +135,9 @@ async function maintain(value, { evictBytes = 0 } = {}) {
             result.kept.splice(index + 1, 1);
           }
         }
-        for (const row of result.removed) transaction.objectStore(row.store).delete(row.entry.id);
+        for (const row of result.removed) {
+          if (!row.pending) transaction.objectStore(row.store).delete(row.entry.id);
+        }
         const incoming = result.kept.find(row => row.pending);
         if (incoming) {
           const write = transaction.objectStore(incoming.store).put(incoming.entry);
@@ -135,6 +148,9 @@ async function maintain(value, { evictBytes = 0 } = {}) {
     transaction.oncomplete = () => {
       const ids = result.removed.filter(row => row.store === 'directories' && !row.pending).map(row => row.entry.id);
       if (ids.length) document.dispatchEvent(new CustomEvent('musicy-catalog-evicted', { detail: ids }));
+      const now = Date.now();
+      nextCacheSweep = result.kept.reduce((deadline, row) => Number.isFinite(row.time)
+        ? Math.min(deadline, row.time + CACHE_AGE) : deadline, now + cacheSweepInterval);
       resolve(result);
     };
     transaction.onabort = () => reject(failure || transaction.error);
@@ -153,6 +169,133 @@ async function writeCache(store, entry) {
 
 function cacheEntries(result, name) {
   return result.kept.filter(row => row.store === name).map(row => row.entry);
+}
+
+// Exact-content IDs are used only for new, explicitly user-imported local copies.
+async function importDeviceFile(track, blob, fingerprint) {
+  const id = 'device-sha256-' + fingerprint;
+  const key = 'recording:' + id;
+  if (!/^[a-f0-9]{64}$/.test(fingerprint) || track?.id !== id || track.recordingId !== key ||
+      track.sourceType !== 'device' || !Number.isFinite(track.duration) || track.duration <= 0 ||
+      !(blob instanceof Blob) || !blob.size || blob.size > 60 * 1024 * 1024) {
+    throw new TypeError('Invalid local audio import.');
+  }
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(['files', 'directories', 'deletedDeviceTracks'], 'readwrite');
+    const files = transaction.objectStore('files');
+    const directories = transaction.objectStore('directories');
+    let failure, result, previousFile, previousDirectory, reads = 0;
+    transaction.oncomplete = () => resolve(result);
+    transaction.onabort = () => reject(failure || transaction.error || Error('Local audio import was cancelled.'));
+    const fail = error => { failure = error; transaction.abort(); };
+    function afterRead() {
+      if (++reads !== 2) return;
+      const existingTrack = previousDirectory?.directory?.tracks?.find(item => item.id === id && item.recordingId === key);
+      // Never overwrite an unrelated or inconsistent existing record.
+      if ((previousFile && (previousFile.fingerprint !== fingerprint || !previousFile.blob || previousFile.blob.size !== blob.size)) ||
+          (previousDirectory && !existingTrack)) {
+        fail(Error('Existing local audio metadata is inconsistent. No files were changed.'));
+        return;
+      }
+      const directory = previousDirectory?.directory || { tracks: [track], albums: [] };
+      const savedTrack = existingTrack || track;
+      result = { track: savedTrack, directory, alreadyImported: Boolean(previousFile && previousDirectory) };
+      if (result.alreadyImported) return;
+      // One transaction commits both stores or rolls back the entire import.
+      if (!previousFile) {
+        const write = files.add({ blob, local: true, title: savedTrack.title, artist: savedTrack.artist,
+          provenance: 'user-import', fingerprint }, key);
+        write.onerror = () => { failure = write.error; };
+      }
+      if (!previousDirectory) {
+        const write = directories.add({ id, directory });
+        write.onerror = () => { failure = write.error; };
+      }
+      transaction.objectStore('deletedDeviceTracks').delete(id);
+    }
+    const fileRead = files.get(key);
+    fileRead.onerror = () => { failure = fileRead.error; };
+    fileRead.onsuccess = () => { previousFile = fileRead.result; afterRead(); };
+    const directoryRead = directories.get(id);
+    directoryRead.onerror = () => { failure = directoryRead.error; };
+    directoryRead.onsuccess = () => { previousDirectory = directoryRead.result; afterRead(); };
+  });
+}
+
+function localDirectoryTrack(entry, id) {
+  const tracks = entry?.directory?.tracks;
+  const track = tracks?.length === 1 ? tracks[0] : undefined;
+  return track?.id === id && track.sourceType === 'device' && track.recordingId === 'recording:' + id ? track : undefined;
+}
+
+async function deviceLibrary() {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(['files', 'directories', 'deletedDeviceTracks']);
+    const files = transaction.objectStore('files');
+    const directories = transaction.objectStore('directories').getAll(IDBKeyRange.bound('device-', 'device.', false, true));
+    const deleted = transaction.objectStore('deletedDeviceTracks').getAllKeys();
+    const tracks = [];
+    directories.onsuccess = () => {
+      for (const entry of directories.result) {
+        const track = localDirectoryTrack(entry, entry.id);
+        if (!track) continue;
+        const file = files.getKey(track.recordingId);
+        file.onsuccess = () => { if (file.result !== undefined) tracks.push(track); };
+      }
+    };
+    transaction.oncomplete = () => resolve({ tracks, deleted: deleted.result });
+    transaction.onabort = () => reject(transaction.error || Error('Could not read the local library.'));
+  });
+}
+
+async function changeDeviceFile(id, update) {
+  if (typeof id !== 'string' || !/^device-[\w-]+$/.test(id)) throw new TypeError('Invalid local track.');
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(['files', 'directories', 'deletedDeviceTracks'], 'readwrite');
+    const files = transaction.objectStore('files');
+    const directories = transaction.objectStore('directories');
+    const directoryRead = directories.get(id);
+    let failure, result;
+    transaction.oncomplete = () => resolve(result);
+    transaction.onabort = () => reject(failure || transaction.error || Error('Could not save the local library.'));
+    directoryRead.onsuccess = () => {
+      const entry = directoryRead.result;
+      const track = localDirectoryTrack(entry, id);
+      const key = 'recording:' + id;
+      const fileRead = files.get(key);
+      fileRead.onsuccess = () => {
+        const file = fileRead.result;
+        if (!track || !file?.local || !file.blob || (file.provenance && file.provenance !== 'user-import')) {
+          failure = Error('The imported audio copy could not be found.');
+          transaction.abort();
+          return;
+        }
+        if (update) {
+          const { title, artist, album, artworkUrl } = update;
+          const next = { ...track, title, artist, album, artworkUrl };
+          const directory = { ...entry.directory, tracks: [next] };
+          directories.put({ ...entry, directory });
+          // The audio blob and any import fingerprint are retained exactly.
+          files.put({ ...file, title, artist, album, artworkUrl }, key);
+          result = { track: next, directory };
+        } else {
+          files.delete(key);
+          directories.delete(id);
+          // Reconcile old app-state references after a crash or failed storage write.
+          transaction.objectStore('deletedDeviceTracks').put(true, id);
+        }
+      };
+    };
+  });
+}
+
+async function currentDirectories() {
+  const rows = await read('directories', store => store.getAll());
+  const now = Date.now();
+  return rows.filter(entry => policies.directories.protected(entry) || isFresh(entry, policies.directories, now));
 }
 
 async function savedAudio() {
@@ -177,10 +320,29 @@ async function savedAudio() {
 }
 
 export const catalogStore = {
-  directories: async () => cacheEntries(await maintain(), 'directories'),
+  directories: currentDirectories,
+  importDeviceFile,
+  deviceLibrary,
+  updateDeviceFile: changeDeviceFile,
+  removeDeviceFile: id => changeDeviceFile(id),
   async maintain() {
     const result = await maintain();
-    return { directories: cacheEntries(result, 'directories'), audio: cacheEntries(result, 'temporaryAudio') };
+    const directories = cacheEntries(result, 'directories').map(entry => ({
+      id: entry.id,
+      title: entry.directory.catalogArtist?.title || entry.directory.tracks?.[0]?.artist,
+      trackCount: entry.directory.tracks?.length ?? 0,
+      size: policies.directories.size(entry)
+    }));
+    const audio = cacheEntries(result, 'temporaryAudio').map(entry => ({
+      id: entry.id, title: entry.title, artist: entry.artist, size: policies.temporaryAudio.size(entry)
+    }));
+    return { directories, audio };
+  },
+  maintainWhenDue() {
+    if (backgroundSweep) return backgroundSweep;
+    if (Date.now() < nextCacheSweep) return Promise.resolve();
+    backgroundSweep = maintain().finally(() => { backgroundSweep = undefined; });
+    return backgroundSweep;
   },
   cacheDirectory: async (id, directory) => {
     const entry = { id, directory };
@@ -189,7 +351,9 @@ export const catalogStore = {
     return cacheEntries(result, 'directories').some(entry => entry.id === id);
   },
   removeDirectory: id => id.startsWith('device-') ? Promise.resolve() : mutate('directories', store => store.delete(id)),
-  cacheFile: (id, entry) => writeCache('temporaryAudio', { ...entry, id, temporary: true, cachedAt: Date.now() }),
+  cacheFile: (id, entry) => writeCache('temporaryAudio', {
+    ...entry, id, temporary: true, cachedAt: Date.now(), size: entry.blob?.size ?? 0
+  }),
   removeTemporaryAudio: id => mutate('temporaryAudio', store => store.delete(id)),
   savedAudio,
   removeSavedAudio: id => String(id).startsWith('recording:device-')

@@ -1,8 +1,10 @@
-const CACHE_NAME = 'alpha-music-v18.1';
+const CACHE_NAME = 'alpha-music-v19-preview.4';
 
 const APP_SHELL = [
   './',
-  './index.html', './preferences.js', './android-updates.js',
+  './index.html', './preferences.js', './interface-preferences.js', './android-updates.js', './network-policy.js', './network-usage.js',
+  './library-tools.js', './sleep-timer.js', './library-backup.js', './device-editor.js', './search-metadata.js', './chart-feed.js', './chart-artwork.js',
+  './artist-identity.js', './artist-directory.js', './history-migration.js',
   './official-player.js',
   './vendor-ui.css',
   './vendor-ui.js',
@@ -33,12 +35,13 @@ const APP_SHELL = [
   './home-styles.css',
   './ids.js',
   './library-styles.css',
-  './library-view.js',
+  './library-view.js', './library-order.js',
   './mobile-home.js',
   './mobile-player.js',
   './mobile-player-styles.css',
   './mobile-styles.css',
   './playback.js',
+  './system-playback.js',
   './playback-queue.js',
   './player-controls.js',
   './player-shell.js',
@@ -63,64 +66,26 @@ const APP_SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
-  );
+  // A waiting worker leaves the current app and playback running until its last tab closes.
+  const requests = APP_SHELL.map(path => new Request(new URL(path, self.location.href), { cache: 'reload' }));
+  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(requests)));
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('alpha-music-') && k !== CACHE_NAME).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys
+    .filter(key => key.startsWith('alpha-music-') && key !== CACHE_NAME)
+    .map(key => caches.delete(key)))));
 });
 
 const bundledPaths = new Set(APP_SHELL.map(path => new URL(path, self.location.href).pathname));
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
-
+  if (request.method !== 'GET' || request.headers.has('range')) return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.search || !bundledPaths.has(url.pathname)) {
-    return;
-  }
+  if (url.origin !== self.location.origin || url.search || !bundledPaths.has(url.pathname)) return;
 
-  if (request.headers.has('range')) {
-    event.respondWith(fetch(request).catch(() => caches.match(request)));
-    return;
-  }
-
-  // Network-first for HTML, JS, CSS, and manifest so updates always apply immediately
-  const isCodeOrDoc = /\.(html|js|css|webmanifest)$/i.test(url.pathname) || url.pathname.endsWith('/');
-  if (isCodeOrDoc) {
-    event.respondWith(
-      fetch(request, { cache: 'no-cache' })
-        .then((response) => {
-          if (response && response.status === 200 && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => caches.match(request, { ignoreSearch: true }))
-    );
-    return;
-  }
-
-  // Cache-first for static assets
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response && response.status === 200 && response.type === 'basic') {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
-    })
-  );
+  // Read the active app shell as one version, even while the server hosts the next build.
+  event.respondWith(caches.open(CACHE_NAME).then(cache => cache.match(request))
+    .then(cached => cached || fetch(request)));
 });
-

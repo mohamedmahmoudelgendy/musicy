@@ -21,6 +21,7 @@ import java.io.File;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -29,11 +30,16 @@ final class UpdateDownloads {
     private static final Pattern ASSET = Pattern.compile(
         "^https://github[.]com/mohamedmahmoudelgendy/musicy/releases/download/android-v([1-9][0-9]{0,8})/Musicy-android[.]apk$");
     private static final Pattern FILE = Pattern.compile("^Musicy-[0-9]+-[0-9]+[.]apk$");
+    private static final long MAX_APK_BYTES = 512L * 1024 * 1024;
 
     private final Activity activity;
     private final DownloadManager downloads;
     private final SharedPreferences pending;
     private final Consumer<String> feedback;
+    private final LongConsumer usage;
+    private long sampledDownload = -1;
+    private long sampledBytes;
+    private long receivedInActivity;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable poll = this::check;
     private boolean foreground;
@@ -42,9 +48,10 @@ final class UpdateDownloads {
     private boolean openedSettings;
     private String message = "";
 
-    UpdateDownloads(Activity activity, Consumer<String> feedback) {
+    UpdateDownloads(Activity activity, Consumer<String> feedback, LongConsumer usage) {
         this.activity = activity;
         this.feedback = feedback;
+        this.usage = usage;
         downloads = (DownloadManager) activity.getSystemService(Context.DOWNLOAD_SERVICE);
         pending = activity.getSharedPreferences("musicy-update", Context.MODE_PRIVATE);
     }
@@ -63,6 +70,7 @@ final class UpdateDownloads {
 
     void refreshStatus() {
         if (!message.isEmpty()) feedback.accept(message);
+        if (sampledDownload > 0) usage.accept(receivedInActivity);
     }
 
     boolean start(Uri uri) {
@@ -75,7 +83,8 @@ final class UpdateDownloads {
             return true;
         }
         long previous = pending.getLong("id", -1);
-        if (previous > 0 && pending.getInt("version", 0) == version) {
+        int previousVersion = pending.getInt("version", 0);
+        if (ownsDownload(previous, previousVersion) && previousVersion == version) {
             openedSettings = false;
             returningFromSettings = false;
             pending.edit().putBoolean("offered", false).apply();
@@ -83,22 +92,57 @@ final class UpdateDownloads {
             return true;
         }
         try {
+            File folder = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (folder == null || folder.getUsableSpace() < 32L * 1024 * 1024) {
+                report("Not enough space to start this update.");
+                return true;
+            }
             String filename = "Musicy-" + version + "-" + System.currentTimeMillis() + ".apk";
             DownloadManager.Request request = new DownloadManager.Request(uri)
                 .setTitle("Musicy update " + version)
                 .setMimeType(MIME)
+                .setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
+                .setAllowedOverMetered(false)
+                .setAllowedOverRoaming(false)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                 .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, "updates/" + filename);
             long id = downloads.enqueue(request);
+            sampledDownload = id;
+            sampledBytes = 0;
+            usage.accept(receivedInActivity);
             pending.edit().putLong("id", id).putInt("version", version)
                 .putString("file", filename).putBoolean("offered", false).apply();
-            if (previous > 0) downloads.remove(previous); // Only an older updater-owned APK.
-            report("Downloading update. Keep Musicy open to see the installer.");
+            if (ownsDownload(previous, previousVersion)) downloads.remove(previous);
+            report("Update queued for unmetered Wi-Fi. Keep Musicy open to see the installer.");
             schedule();
         } catch (RuntimeException unavailable) {
             report("Could not start the download. Try again.");
         }
         return true;
+    }
+
+    void cancel() {
+        long id = pending.getLong("id", -1);
+        int version = pending.getInt("version", 0);
+        if (!ownsDownload(id, version)) { report("No update download to cancel."); return; }
+        pending.edit().clear().apply();
+        handler.removeCallbacks(poll);
+        downloads.remove(id);
+        report("Update download cancelled. Your library was not changed.");
+    }
+
+    private boolean ownsDownload(long id, int version) {
+        if (id <= 0 || version <= 0 || downloads == null) return false;
+        try (Cursor row = downloads.query(new DownloadManager.Query().setFilterById(id))) {
+            return row != null && row.moveToFirst() && matchesSource(row, version);
+        } catch (RuntimeException unavailable) { return false; }
+    }
+
+    private static boolean matchesSource(Cursor row, int version) {
+        String original = row.getString(row.getColumnIndexOrThrow(DownloadManager.COLUMN_URI));
+        if (original == null) return false;
+        Matcher uri = ASSET.matcher(original);
+        return uri.matches() && Integer.parseInt(uri.group(1)) == version;
     }
 
     private void schedule() {
@@ -113,18 +157,32 @@ final class UpdateDownloads {
         if (id <= 0) return;
         if (version <= BuildConfig.VERSION_CODE) {
             pending.edit().clear().apply();
-            downloads.remove(id); // Removes the completed installation package, never the app cache.
+            if (ownsDownload(id, version)) downloads.remove(id);
             return;
         }
         try (Cursor row = downloads.query(new DownloadManager.Query().setFilterById(id))) {
-            if (row == null || !row.moveToFirst() ||
-                    row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_FAILED) {
+            if (row == null || !row.moveToFirst() || !matchesSource(row, version)) {
                 pending.edit().clear().apply();
                 report("Update download failed. Tap Update to retry.");
                 return;
             }
-            if (row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) != DownloadManager.STATUS_SUCCESSFUL) {
-                report("Downloading update. The installer opens when it is ready.");
+            long received = row.getLong(row.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+            collectDownloadBytes(id, received);
+            int downloadStatus = row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+            if (downloadStatus == DownloadManager.STATUS_FAILED) {
+                int reason = row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
+                pending.edit().clear().apply();
+                downloads.remove(id);
+                report(reason == DownloadManager.ERROR_INSUFFICIENT_SPACE
+                    ? "Not enough space for this update. Free space and retry." : "Update download failed. Tap Update to retry.");
+                return;
+            }
+            if (downloadStatus != DownloadManager.STATUS_SUCCESSFUL) {
+                long total = row.getLong(row.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                String progress = total > 0 ? " " + (received * 100 / total) + "%" : "";
+                report(downloadStatus == DownloadManager.STATUS_PAUSED || downloadStatus == DownloadManager.STATUS_PENDING
+                    ? "Waiting for unmetered Wi-Fi or download service." + progress
+                    : "Downloading update." + progress + " The installer opens when ready.");
                 schedule();
                 return;
             }
@@ -137,6 +195,13 @@ final class UpdateDownloads {
                 return;
             }
             File apk = new File(new File(folder, "updates"), name);
+            if (!apk.isFile() || apk.length() <= 0 || apk.length() > MAX_APK_BYTES ||
+                    apk.length() != row.getLong(row.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))) {
+                pending.edit().clear().apply();
+                downloads.remove(id);
+                report("The downloaded APK has an unexpected size. Tap Update to retry.");
+                return;
+            }
             validating = true;
             report("Verifying the downloaded update...");
             new Thread(() -> {
@@ -156,6 +221,19 @@ final class UpdateDownloads {
         } catch (RuntimeException unavailable) {
             report("Could not read the download. Reopen Musicy and try again.");
         }
+    }
+
+    private void collectDownloadBytes(long id, long received) {
+        if (received < 0 || received > MAX_APK_BYTES) return;
+        // Resumed downloads may contain bytes received before this Activity began.
+        if (sampledDownload != id) {
+            sampledDownload = id;
+            sampledBytes = received;
+        } else if (received > sampledBytes) {
+            receivedInActivity += received - sampledBytes;
+            sampledBytes = received;
+        }
+        usage.accept(receivedInActivity);
     }
 
     private boolean matchesInstalledApp(File apk, int version) {

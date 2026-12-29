@@ -1,0 +1,8 @@
+<resources>
+    <string name="local_playback">Local audio playback</string>
+    <string name="playback_pause">Pause</string>
+    <string name="playback_play">Play</string>
+    <string name="playback_stop">Stop</string>
+    <string name="playback_previous">Previous</string>
+    <string name="playback_next">Next</string>
+</resources>

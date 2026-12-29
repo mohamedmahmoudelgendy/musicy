@@ -2,6 +2,7 @@ import { els } from './app-dom.js';
 import { state } from './app-state.js';
 import { isCatalogTrack } from './catalog.js';
 import { makeId } from './ids.js';
+import { nextPlaylistName, playlistOccurrences } from './library-order.js';
 import { el } from './ui-elements.js';
 
 export function createPlaylistDialogs({ player, setView, onCollectionsChanged }) {
@@ -28,8 +29,10 @@ export function createPlaylistDialogs({ player, setView, onCollectionsChanged })
       );
       row.addEventListener('click', () => {
         if (pickerTrack && !hasTrack) {
-          pl.tracks.push({ ...pickerTrack });
-          onCollectionsChanged();
+          const playlists = state.playlists.map(list => list === pl ? {
+            ...list, tracks: playlistOccurrences([...list.tracks, pickerTrack])
+          } : list);
+          if (!onCollectionsChanged({ playlists }, true)) return;
         }
         els.playlistPickerDialog.close();
       });
@@ -39,12 +42,12 @@ export function createPlaylistDialogs({ player, setView, onCollectionsChanged })
 
   function openCreatePlaylistModal(mode = 'create') {
     createDialogMode = mode;
-    if (mode === 'rename') {
+    if (mode === 'rename' || mode === 'copy') {
       const pl = state.playlists.find((p) => p.id === state.activePlaylistId);
       if (!pl) return;
-      els.createPlaylistTitle.textContent = 'Rename Playlist';
-      els.createPlaylistSubmitBtn.textContent = 'Save';
-      els.createPlaylistNameInput.value = pl.name;
+      els.createPlaylistTitle.textContent = mode === 'copy' ? 'Copy playlist' : 'Rename Playlist';
+      els.createPlaylistSubmitBtn.textContent = mode === 'copy' ? 'Create' : 'Save';
+      els.createPlaylistNameInput.value = mode === 'copy' ? nextPlaylistName(pl.name, state.playlists) : pl.name;
     } else {
       els.createPlaylistTitle.textContent = 'New Playlist';
       els.createPlaylistSubmitBtn.textContent = 'Create';
@@ -61,17 +64,26 @@ export function createPlaylistDialogs({ player, setView, onCollectionsChanged })
     e.preventDefault();
     const name = els.createPlaylistNameInput.value.trim();
     if (!name) return;
+    const pl = state.playlists.find((p) => p.id === state.activePlaylistId);
+    const suggested = nextPlaylistName(name, state.playlists, createDialogMode === 'rename' ? pl?.id : undefined);
+    if (suggested !== name) {
+      els.createPlaylistNameInput.value = suggested;
+      els.createPlaylistNameInput.select();
+      return;
+    }
     if (createDialogMode === 'rename') {
-      const pl = state.playlists.find((p) => p.id === state.activePlaylistId);
       if (pl) {
-        pl.name = name;
-        onCollectionsChanged();
+        const playlists = state.playlists.map(list => list === pl ? { ...pl, name } : list);
+        if (!onCollectionsChanged({ playlists }, true)) return;
       }
     } else {
-      const pl = { id: makeId('pl'), name, tracks: [] };
-      state.playlists.push(pl);
-      onCollectionsChanged();
-      setView('playlist', pl.id);
+      const copy = { id: makeId('pl'), name, tracks: [] };
+      if (createDialogMode === 'copy' && pl) {
+        copy.tracks = playlistOccurrences(pl.tracks.map(({ occurrenceId, ...track }) => track));
+        copy.coverUrl = pl.coverUrl;
+      }
+      if (!onCollectionsChanged({ playlists: [...state.playlists, copy] }, true)) return;
+      setView('playlist', copy.id);
     }
     els.createPlaylistDialog.close();
   });
@@ -83,9 +95,8 @@ export function createPlaylistDialogs({ player, setView, onCollectionsChanged })
     const name = els.pickerNewNameInput.value.trim();
     if (!name || !pickerTrack) return;
     const pl = { id: makeId('pl'), name, tracks: [{ ...pickerTrack }] };
-    state.playlists.push(pl);
+    if (!onCollectionsChanged({ playlists: [...state.playlists, pl] }, true)) return;
     els.pickerNewNameInput.value = '';
-    onCollectionsChanged();
     els.playlistPickerDialog.close();
   });
 
@@ -104,10 +115,15 @@ export function createPlaylistDialogs({ player, setView, onCollectionsChanged })
     if (pl) player.playTrackList(pl.tracks, false);
   });
   els.renamePlaylistBtn.addEventListener('click', () => openCreatePlaylistModal('rename'));
+  const copy = el('button', 'btn btn-secondary', 'Copy playlist');
+  copy.type = 'button';
+  copy.dataset.message = 'Copy playlist';
+  copy.addEventListener('click', () => openCreatePlaylistModal('copy'));
+  els.renamePlaylistBtn.after(copy);
   els.deletePlaylistBtn.addEventListener('click', () => {
-    state.playlists = state.playlists.filter((p) => p.id !== state.activePlaylistId);
-    setView('library');
-    onCollectionsChanged();
+    if (!confirm('Delete this playlist?')) return;
+    const playlists = state.playlists.filter((p) => p.id !== state.activePlaylistId);
+    if (onCollectionsChanged({ playlists }, true)) setView('library');
   });
 
   return { openPlaylistPicker };

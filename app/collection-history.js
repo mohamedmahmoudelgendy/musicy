@@ -1,5 +1,8 @@
 import { searchKey } from './search-keys.js';
 import { trackArtist } from './search-track-row.js';
+import { consolidateArtistHistory } from './history-migration.js';
+import { verifiedArtistMatch } from './search-metadata.js';
+import { privateHistoryEnabled } from './storage.js';
 
 const HISTORY_KEY = 'musicy-collection-history';
 export const HISTORY_AGE = 30 * 24 * 60 * 60 * 1000;
@@ -14,28 +17,31 @@ try {
 } catch {}
 
 function saveHistory(notify = true, reason = 'updated') {
-  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); } catch {}
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); } catch { return false; }
   if (notify) document.dispatchEvent(new CustomEvent('musicy-history', { detail: reason }));
+  return true;
 }
 
 export function expireCollectionHistory(now = Date.now()) {
   let changed = false;
   for (const group of ['artists', 'albums']) {
     const prior = history[group];
-    history[group] = prior.flatMap(item => {
+    const reconciled = group === 'artists' ? consolidateArtistHistory(prior) : prior;
+    history[group] = reconciled.flatMap(item => {
       const lastAccessed = Number.isFinite(item.lastAccessed) ? item.lastAccessed : now;
       if (now - lastAccessed >= HISTORY_AGE) return [];
       const plays = Array.isArray(item.plays) ? item.plays.filter(time => Number.isFinite(time) && now - time < HISTORY_AGE) : [];
       if (lastAccessed === item.lastAccessed && plays.length === item.plays?.length) return [item];
       return [{ ...item, lastAccessed, plays }];
     }).sort((a, b) => b.lastAccessed - a.lastAccessed).slice(0, HISTORY_LIMIT);
-    if (prior.length !== history[group].length || prior.some((item, index) => item !== history[group][index])) changed = true;
+    if (JSON.stringify(prior) !== JSON.stringify(history[group])) changed = true;
   }
   if (changed) saveHistory(false);
   return changed;
 }
 
-export function rememberCollection(kind, item, playedAt) {
+export function rememberCollection(kind, item, playedAt, save = true) {
+  if (privateHistoryEnabled()) return;
   if (!history[kind + 's'] || !item.title) return;
   const now = Date.now();
   expireCollectionHistory(now);
@@ -45,19 +51,22 @@ export function rememberCollection(kind, item, playedAt) {
   const details = Object.fromEntries(Object.entries(item).filter(([, value]) => value != null && value !== ''));
   const plays = previous?.plays || [];
   const lastAccessed = playedAt ?? now;
-  history[group] = [{ ...previous, ...details, lastAccessed: Math.max(lastAccessed, previous?.lastAccessed || 0),
-    plays: playedAt ? [playedAt, ...plays].slice(0, PLAY_LIMIT) : plays },
-    ...items.filter(entry => entry !== previous)]
-    .sort((a, b) => b.lastAccessed - a.lastAccessed).slice(0, HISTORY_LIMIT);
-  saveHistory();
+  const next = { ...previous, ...details, lastAccessed: Math.max(lastAccessed, previous?.lastAccessed || 0),
+    plays: playedAt ? [playedAt, ...plays].slice(0, PLAY_LIMIT) : plays };
+  history[group] = (kind === 'artist' ? consolidateArtistHistory([next, ...items])
+    : [next, ...items.filter(entry => entry !== previous)].sort((a, b) => b.lastAccessed - a.lastAccessed))
+    .slice(0, HISTORY_LIMIT);
+  if (save) saveHistory();
 }
 
 export function resolveCollectionHistory(kind, original, resolved) {
+  if (privateHistoryEnabled()) return;
   const group = kind + 's';
   const index = history[group].findIndex(entry => sameCollection(kind, entry, original));
   if (index < 0) return;
   const details = Object.fromEntries(Object.entries(resolved).filter(([, value]) => value != null && value !== ''));
   history[group][index] = { ...history[group][index], ...details };
+  if (kind === 'artist') history[group] = consolidateArtistHistory(history[group]);
   saveHistory(false);
 }
 
@@ -68,18 +77,24 @@ export function removeCollection(kind, item) {
 }
 
 export function migrateListeningHistory(tracks, catalog) {
+  if (privateHistoryEnabled()) return;
   const migration = HISTORY_KEY + '-timed';
   try {
     if (localStorage.getItem(migration)) return;
-    localStorage.setItem(migration, '1');
-  } catch {}
+  } catch { return; }
   expireCollectionHistory();
+  const previous = { ...history };
   for (const track of [...tracks].reverse()) {
     for (const kind of ['album', 'artist']) {
       const item = trackCollection(kind, track, catalog);
-      if (item) rememberCollection(kind, item, track.playedAt);
+      if (item) rememberCollection(kind, item, track.playedAt, false);
     }
   }
+  if (!saveHistory(false)) {
+    Object.assign(history, previous);
+    return;
+  }
+  try { localStorage.setItem(migration, '1'); } catch {}
 }
 
 export function albumTitleKey(title) {
@@ -87,7 +102,9 @@ export function albumTitleKey(title) {
 }
 
 export function sameCollection(kind, first, second) {
+  if (kind === 'artist') return verifiedArtistMatch(first, second);
   if (first.id && second.id && first.id === second.id) return true;
+  if (first.id && second.id) return false;
   const name = kind === 'album' ? albumTitleKey : searchKey;
   return name(first.title) === name(second.title)
     && (kind === 'artist' || !first.artist || !second.artist || searchKey(first.artist) === searchKey(second.artist));
@@ -96,8 +113,7 @@ export function sameCollection(kind, first, second) {
 export function trackCollection(kind, track, catalog) {
   if (kind === 'artist') {
     if (!track.artist || track.artist === 'Unknown artist') return;
-    return trackArtist(track, catalog) || catalog?.find(track.artist).bestArtist
-      || { title: track.artist, artworkUrl: track.artworkUrl };
+    return trackArtist(track, catalog) || { title: track.artist };
   }
   const albumName = track.album && albumTitleKey(track.album);
   const isSingles = !albumName || ['سنجلات', 'سنغلات', 'singles', 'single'].includes(albumName);

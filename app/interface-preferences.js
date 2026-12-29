@@ -1,0 +1,361 @@
+const THEME_KEY = 'musicy-theme';
+const LANGUAGE_KEY = 'musicy-language';
+const themes = new Set(['dark', 'light', 'system']);
+const languages = new Set(['en', 'ar']);
+const arabic = {
+  'Skip to content': 'انتقل إلى المحتوى',
+  'Musicy Home': 'الصفحة الرئيسية لتطبيق Musicy',
+  'Search Musicy': 'ابحث في Musicy',
+  'Songs, artists, albums…': 'أغانٍ وفنانون وألبومات…',
+  Analysis: 'الاستخدام',
+  Settings: 'الإعدادات',
+  Home: 'الرئيسية',
+  Search: 'بحث',
+  'Your Library': 'مكتبتك',
+  Library: 'المكتبة',
+  'Liked Songs': 'الأغاني المفضلة',
+  Queue: 'قائمة الانتظار',
+  Playlists: 'قوائم التشغيل',
+  'New playlist': 'قائمة تشغيل جديدة',
+  'Find your sound': 'اكتشف موسيقاك',
+  'Find music': 'ابحث عن الموسيقى',
+  'Jump back in': 'تابع من حيث توقفت',
+  'Recently Played': 'شُغّلت مؤخرًا',
+  'Back to Home': 'العودة إلى الرئيسية',
+  'Your mix': 'مزيجك',
+  'Play mix': 'شغّل المزيج',
+  Chart: 'قائمة الرواج',
+  Refresh: 'تحديث',
+  Close: 'إغلاق',
+  'Close settings': 'أغلق الإعدادات',
+  Theme: 'المظهر',
+  Dark: 'داكن',
+  Light: 'فاتح',
+  System: 'حسب الجهاز',
+  Language: 'اللغة',
+  'Audio quality': 'جودة الصوت',
+  'Data saver': 'توفير البيانات',
+  Balanced: 'متوازنة',
+  'Highest available': 'أعلى جودة متاحة',
+  'Applies to the next track. Musicy plays the available format when a source offers only one.':
+    'يُطبّق الاختيار على المقطع التالي. يشغّل Musicy الصيغة المتاحة عندما يقدم المصدر صيغة واحدة.',
+  'Network mode': 'وضع الشبكة',
+  'Data saver (recommended)': 'توفير البيانات (موصى به)',
+  Normal: 'عادي',
+  'Offline only': 'دون اتصال فقط',
+  'Online discovery and artwork are enabled. Library changes never download audio.':
+    'الاكتشاف عبر الإنترنت وصور الأغلفة متاحان. تعديل المكتبة لا ينزّل ملفات صوتية.',
+  'Limits automatic online activity and cover art. Library changes never download audio.':
+    'يحدّ من الاتصال التلقائي وتحميل صور الأغلفة. تعديل المكتبة لا ينزّل ملفات صوتية.',
+  'Uses the local library and catalog. Online search and update checks are disabled.':
+    'يستخدم المكتبة والفهرس المحليين. البحث عبر الإنترنت والتحقق من التحديثات معطّلان.',
+  'App updates': 'تحديثات التطبيق',
+  'Check for updates': 'تحقّق من التحديثات',
+  Update: 'تحديث',
+  'Cache & history': 'التخزين المؤقت والسجل',
+  All: 'الكل',
+  'All songs': 'كل الأغاني',
+  'Browse recordings': 'تصفّح التسجيلات',
+  Songs: 'الأغاني',
+  Artists: 'الفنانون',
+  Albums: 'الألبومات',
+  Artist: 'فنان',
+  Album: 'ألبوم',
+  'Saved Playlist': 'قائمة تشغيل محفوظة',
+  'Search filters': 'مرشحات البحث',
+  'Browse by genre': 'تصفّح حسب النوع',
+  'Show more results': 'عرض المزيد من النتائج',
+  Favorites: 'المفضلة',
+  'On Device': 'على الجهاز',
+  'Imported audio files stored on this device.': 'الملفات الصوتية المستوردة والمخزّنة على هذا الجهاز.',
+  'Import audio': 'استورد ملفات صوتية',
+  'Play Queue': 'قائمة الانتظار',
+  'Saved locally across reloads': 'تُحفظ محليًا عند إعادة فتح التطبيق',
+  'Now playing': 'يُشغّل الآن',
+  'Retry search': 'أعد البحث',
+  'Top result': 'أفضل نتيجة',
+  'Songs by {artist}': 'أغاني {artist}',
+  'Show more {group}': 'عرض المزيد من {group}',
+  '{count} result': 'نتيجة واحدة',
+  '{count} results': 'النتائج: {count}',
+  '{results}. Unavailable from {sources}.': '{results}. تعذّر الوصول إلى {sources}.',
+  '{results} so far. Searching online…': '{results} حتى الآن. جارٍ البحث عبر الإنترنت…',
+  'Searching online…': 'جارٍ البحث عبر الإنترنت…',
+  'Online search limit reached. Try again shortly.': 'بلغ البحث عبر الإنترنت الحد الأقصى. أعد المحاولة بعد قليل.',
+  '{count} local results. Online search is unavailable.': 'النتائج المحلية: {count}. البحث عبر الإنترنت غير متاح.',
+  'Online search is temporarily unavailable.': 'البحث عبر الإنترنت غير متاح مؤقتًا.',
+  'No matching recordings in the offline catalog.': 'لا توجد تسجيلات مطابقة في الفهرس المحلي.',
+  'No verified match. Showing local suggestions.': 'لا توجد مطابقة مؤكدة. تُعرض الاقتراحات المحلية.',
+  'No match found in Musicy.': 'لم يجد Musicy نتائج مطابقة.',
+  'Type a song or artist name.': 'اكتب اسم أغنية أو فنان.',
+  'Add to Playlist': 'أضف إلى قائمة تشغيل',
+  'New Playlist': 'قائمة تشغيل جديدة',
+  'Playlist name': 'اسم قائمة التشغيل',
+  'Playlist name...': 'اسم قائمة التشغيل…',
+  Create: 'إنشاء',
+  'Create & Add': 'أنشئ وأضف',
+  'Network usage': 'استخدام الشبكة',
+  'Online cover art': 'أغلفة الإنترنت',
+  'Auto': 'تلقائي',
+  'On': 'تشغيل',
+  'Off': 'إيقاف',
+  'Automatically refresh Home feeds': 'حدّث قوائم الرئيسية تلقائيًا',
+  'Automatically check for app updates': 'تحقق من تحديثات التطبيق تلقائيًا',
+  'Offline mode uses local artwork.': 'يستخدم وضع عدم الاتصال الأغلفة المحلية.',
+  'Online artwork is off.': 'أغلفة الإنترنت متوقفة.',
+  'Data saver uses local artwork unless you choose On.': 'يستخدم توفير البيانات الأغلفة المحلية. اختر تشغيل للسماح بأغلفة الإنترنت.',
+  'Data saver loads online thumbnails when they enter view.': 'يحمّل توفير البيانات الصور المصغّرة من الإنترنت عند ظهورها على الشاشة.',
+  'Online cover art loads when needed.': 'تُحمّل أغلفة الإنترنت عند الحاجة.',
+  'Load online cover art in Normal mode': 'حمّل أغلفة الإنترنت في الوضع العادي',
+  'Online discovery is enabled. Library changes save track details only.': 'الاكتشاف عبر الإنترنت مفعّل. تغييرات المكتبة تحفظ تفاصيل المقاطع فقط.',
+  'This page session': 'جلسة الصفحة الحالية',
+  'This calendar month': 'هذا الشهر التقويمي',
+  'This session: received {rx}, sent {tx}.': 'هذه الجلسة: الاستقبال {rx}، الإرسال {tx}.',
+  'Session receive and send totals are unavailable.': 'تفاصيل استقبال وإرسال الجلسة غير متاحة.',
+  'Android network history (this month)': 'سجل استخدام الشبكة في Android (هذا الشهر)',
+  'Mobile data': 'بيانات الهاتف',
+  'Received {rx}, sent {tx} through {date}.': 'الاستقبال {rx} والإرسال {tx} حتى {date}.',
+  'Android history can lag and is shown separately from the live total.': 'قد يتأخر سجل Android ويُعرض بشكل مستقل عن الإجمالي المباشر.',
+  'Traffic-category totals are unavailable. Storage sizes are in Cache & history.': 'إجماليات أنواع حركة البيانات غير متاحة. تظهر أحجام التخزين في الذاكرة المؤقتة والسجل.',
+  'An app update is ready. Close all Musicy tabs and open it again to use the update.': 'تحديث التطبيق جاهز. أغلق كل تبويبات Musicy وافتح التطبيق مجددًا لاستخدام التحديث.',
+  'Android does not provide this network split here.': 'لا يوفّر أندرويد هذا التقسيم للشبكة هنا.',
+  'Android has no completed time intervals to report.': 'لا توجد فترات مكتملة يمكن لأندرويد الإبلاغ عنها.',
+  'Measured {rx} received, {tx} sent in Android samples from {start} through {date}.': 'قاس أندرويد استقبال {rx} وإرسال {tx} في العينات من {start} إلى {date}.',
+  'Measured response bodies (this session)': 'حجم الردود المقاس في هذه الجلسة',
+  'Counts only observed response bytes. Hidden traffic and transfer overhead may be missing. These figures are separate from usage totals.': 'تُحسب بايتات الردود المرصودة فقط. قد لا تشمل الأرقام النقل غير المرصود أو البيانات الإضافية اللازمة للنقل. هذه الأرقام منفصلة عن إجمالي الاستهلاك.',
+  'Music metadata': 'بيانات فهرسة الموسيقى',
+  'Artwork': 'الأغلفة والصور',
+  'Audio transfers': 'نقل الصوت',
+  'Update checks and APK downloads': 'فحص التحديثات وتنزيل ملفات APK',
+  'Other observed traffic': 'نقل آخر مرصود',
+  'Not measured': 'غير مقاس',
+  'Android reports combined received and sent bytes for Musicy while it is running.': 'يعرض Android مجموع البيانات الواردة والصادرة لتطبيق Musicy أثناء تشغيله.',
+  'Android reported that network measurement is unavailable.': 'أفاد Android بأن قياس استخدام الشبكة غير متاح.',
+  'The browser reports visible external resource transfers. Locally proxied and opaque traffic may be missing.': 'يعرض المتصفح عمليات نقل الموارد الخارجية التي يمكن قياسها. قد تغيب الطلبات التي تمر عبر الخادم المحلي وتلك التي لا يتيح المتصفح قياسها.',
+  'Wi-Fi, mobile, receive/send and traffic-category breakdowns are unavailable. Storage sizes are in Cache & history.': 'لا يتوفر تفصيل حسب الواي فاي أو بيانات الهاتف أو الإرسال والاستقبال أو نوع المحتوى. تظهر أحجام التخزين في الذاكرة المؤقتة والسجل.',
+  '30-day usage alert (MB)': 'تنبيه استخدام 30 يومًا (ميغابايت)',
+  'Save alert': 'احفظ التنبيه',
+  'Leave blank to turn the alert off. Alerts use measured usage.': 'اترك الحقل فارغًا لإيقاف التنبيه. يعتمد التنبيه على الاستخدام المقاس.',
+  'Network usage alert reached ({budget} MB in the last 30 days).': 'بلغ استخدام الشبكة حد التنبيه ({budget} ميغابايت في آخر 30 يومًا).',
+  'Network usage alert is off.': 'تنبيه استخدام الشبكة متوقف.',
+  'Network usage alert saved for {budget} MB.': 'حُفظ حد تنبيه استخدام الشبكة عند {budget} ميغابايت.',
+  'Could not save the network usage alert on this device.': 'تعذّر حفظ تنبيه استخدام الشبكة على هذا الجهاز.',
+  'Clear Musicy’s local network usage history, including this session?': 'هل تريد مسح سجل استخدام الشبكة المحلي في Musicy، بما في ذلك الجلسة الحالية؟',
+  'Clear usage history': 'امسح سجل الاستخدام',
+  'This session': 'هذه الجلسة',
+  Today: 'اليوم',
+  'Last 7 days': 'آخر ٧ أيام',
+  'Last 30 days': 'آخر ٣٠ يومًا'
+};
+
+Object.assign(arabic, {
+  'Charts & trending': 'القوائم والأغاني الرائجة',
+  'Made for you': 'مختارات لك',
+  'Your artist mix': 'مزيج فنانيك',
+  'Based on recent listens': 'بناءً على استماعك مؤخرًا',
+  '{count} tracks': 'المقاطع: {count}',
+  'Trending Now': 'الرائج الآن',
+  'Trending 20 Egypt': 'أفضل ٢٠ أغنية رائجة في مصر',
+  'Daily Top Music': 'أفضل الموسيقى اليوم',
+  'View chart': 'عرض القائمة',
+  'Loading…': 'جارٍ التحميل…',
+  Retry: 'أعد المحاولة',
+  'Unknown title': 'عنوان غير معروف',
+  'Unknown artist': 'فنان غير معروف',
+  'There is no cached chart for this session.': 'لا توجد قائمة محفوظة لهذه الجلسة.',
+  'No matching chart entries available.': 'لا توجد عناصر مطابقة في القائمة.',
+  'Metadata fetched {date}.': 'آخر جلب للبيانات: {date}.',
+  'Offline · Showing last loaded chart.': 'دون اتصال. تُعرض آخر قائمة محمّلة.',
+  'Offline · No chart entries available.': 'دون اتصال. لا توجد عناصر في القائمة.',
+  'Refreshing · Showing last loaded chart.': 'جارٍ التحديث. تُعرض آخر قائمة محمّلة.',
+  'Loading chart…': 'جارٍ تحميل القائمة…',
+  'Refresh failed · Showing previous chart.': 'تعذّر التحديث. تُعرض القائمة السابقة.',
+  'Chart unavailable. Tap Retry.': 'القائمة غير متاحة. أعد المحاولة.',
+  'Chart not loaded. Tap Refresh.': 'القائمة غير محمّلة. اضغط على تحديث.',
+  'This chart was not included in the response. Tap Refresh to try again.':
+    'لم يتضمن الرد هذه القائمة. اضغط على تحديث لإعادة المحاولة.',
+  'Chart may be stale. Tap Refresh.': 'قد تكون القائمة قديمة. اضغط على تحديث.',
+  '{count} entries.': 'العناصر: {count}.',
+  'New releases': 'إصدارات جديدة',
+  'Loading new releases…': 'جارٍ تحميل الإصدارات الجديدة…',
+  'Offline · Showing last loaded releases.': 'دون اتصال. تُعرض آخر الإصدارات المحمّلة.',
+  'Offline · No loaded releases.': 'دون اتصال. لا توجد إصدارات محمّلة.',
+  'Refresh failed · Showing previous releases.': 'تعذّر التحديث. تُعرض الإصدارات السابقة.',
+  'New releases unavailable.': 'الإصدارات الجديدة غير متاحة.',
+  'No releases loaded.': 'لم تُحمّل إصدارات.',
+  'Retry releases': 'أعد تحميل الإصدارات',
+  'Refresh releases': 'حدّث الإصدارات',
+  'Load releases': 'حمّل الإصدارات',
+  'Listening history changed. Go back to open your updated mix.': 'تغيّر سجل الاستماع. ارجع لفتح المزيج المحدّث.'
+});
+
+Object.assign(arabic, {
+  'Restore upcoming order': 'استعد ترتيب المقاطع التالية',
+  'Shuffle upcoming queue': 'اخلط ترتيب المقاطع التالية',
+  'Your queue is empty. Search for a song or open a playlist.': 'قائمة الانتظار فارغة. ابحث عن أغنية أو افتح قائمة تشغيل.',
+  'Play {track}': 'شغّل {track}',
+  'Move up in queue': 'حرّك لأعلى في قائمة الانتظار',
+  'Move down in queue': 'حرّك لأسفل في قائمة الانتظار',
+  'Remove {track} from queue': 'أزل {track} من قائمة الانتظار',
+  'Clear the playback queue? Likes and playlists will not change.': 'هل تريد مسح قائمة الانتظار؟ ستظل المفضلة وقوائم التشغيل محفوظة.',
+  Title: 'العنوان',
+  'Choose artwork': 'اختر صورة الغلاف',
+  'Remove current artwork': 'أزل صورة الغلاف الحالية',
+  Cancel: 'إلغاء',
+  'Removing local audio…': 'جارٍ إزالة الملف الصوتي المحلي…',
+  'Saving local details…': 'جارٍ حفظ تفاصيل المقطع المحلي…',
+  'Removed the imported copy and its library references.': 'أُزيلت النسخة المستوردة ومراجعها من المكتبة.',
+  'Local track details saved.': 'حُفظت تفاصيل المقطع المحلي.',
+  'There is not enough app storage to save this change.': 'مساحة تخزين التطبيق غير كافية لحفظ التغيير.',
+  'Could not save changes to the local file.': 'تعذّر حفظ تغييرات الملف المحلي.',
+  'The imported audio copy could not be found.': 'لم يُعثر على النسخة الصوتية المستوردة.',
+  'Could not open this local track.': 'تعذّر فتح المقطع المحلي.',
+  'Delete imported copy?': 'هل تريد حذف النسخة المستوردة؟',
+  'Edit local track details': 'عدّل تفاصيل المقطع المحلي',
+  '“{track}” and {count} library references will be removed. The original file stays on your device.': 'سيُحذف المقطع «{track}» من المكتبة مع مراجع عددها {count}. سيبقى الملف الأصلي على جهازك.',
+  'Changes apply to the Musicy library. The audio file stays as imported.': 'تُحفظ التغييرات في مكتبة Musicy ويظل الملف الصوتي كما استوردته.',
+  'Delete imported copy': 'احذف النسخة المستوردة',
+  'Save details': 'احفظ التفاصيل',
+  'Enter a track title.': 'أدخل عنوان المقطع.',
+  'Choose a JPEG, PNG, or WebP image up to 10 MB.': 'اختر صورة JPEG أو PNG أو WebP بحجم لا يتجاوز ١٠ ميغابايت.',
+  'Could not read the artwork image.': 'تعذّرت قراءة صورة الغلاف.',
+  'Artwork editing is unavailable on this device.': 'تعديل صورة الغلاف غير متاح على هذا الجهاز.',
+  'Library backup': 'النسخ الاحتياطي للمكتبة',
+  'Back up favorites, playlists, and player settings. Reimport any local audio separately before restoring its playlist or favorite entries.': 'احفظ نسخة من المفضلة وقوائم التشغيل وإعدادات المشغّل. استورد الملفات الصوتية المحلية مجددًا قبل استعادة مراجعها.',
+  'Choose a Musicy library backup': 'اختر نسخة احتياطية لمكتبة Musicy',
+  'Paste backup JSON': 'الصق محتوى النسخة الاحتياطية بصيغة JSON',
+  'Preview pasted JSON': 'عاين النسخة الملصقة',
+  'Export backup file': 'صدّر ملف النسخة الاحتياطية',
+  'Restore saved volume, mute, and repeat mode': 'استعد إعدادات مستوى الصوت والكتم والتكرار المحفوظة',
+  'Merge backup': 'ادمج النسخة الاحتياطية',
+  'Sleep timer': 'مؤقت النوم',
+  '{count} minutes': '{count} دقيقة',
+  'End of current track': 'نهاية المقطع الحالي',
+  'Time remaining {time}': 'الوقت المتبقي {time}',
+  'Sleep timer ended. Playback paused.': 'انتهى مؤقت النوم وتوقف التشغيل مؤقتًا.',
+  'Sleep timer cancelled because the track changed.': 'أُلغي مؤقت النوم بسبب تغيير المقطع.',
+  'Playback will pause when this track ends.': 'سيتوقف التشغيل مؤقتًا عند انتهاء هذا المقطع.',
+  'Sleep timer on.': 'مؤقت النوم قيد التشغيل.',
+  'Sleep timer off.': 'مؤقت النوم متوقف.',
+  'Select a track before setting this timer.': 'اختر مقطعًا قبل ضبط المؤقت.',
+  'Pause playback after': 'أوقف التشغيل بعد',
+  'Could not save the private history setting.': 'تعذّر حفظ إعداد السجل الخاص.',
+  'Pause recording of new search and listening history': 'أوقف تسجيل عمليات البحث والاستماع الجديدة',
+  'Sleep timer and private history': 'مؤقت النوم والسجل الخاص',
+  'Added ✓': 'تمت الإضافة ✓',
+  'Copy playlist': 'انسخ قائمة التشغيل',
+  'Rename Playlist': 'غيّر اسم قائمة التشغيل',
+  Save: 'حفظ',
+  'Delete this playlist?': 'هل تريد حذف قائمة التشغيل هذه؟',
+  'Cancel update download': 'ألغِ تنزيل التحديث',
+  'APK updates download only on unmetered Wi-Fi.': 'تُنزل تحديثات التطبيق عبر شبكة واي فاي غير محدودة فقط.',
+  'Installed build: {version}': 'رقم الإصدار المثبّت: {version}',
+  'Last checked {time}': 'آخر فحص {time}',
+  'Settings, update available': 'الإعدادات، تحديث متاح',
+  'Update checks are disabled in offline-only mode.': 'فحص التحديثات غير متاح في وضع عدم الاتصال.',
+  'Use Check for updates to check manually.': 'اختر التحقّق من التحديثات لفحصها يدويًا.',
+  'Checking GitHub...': 'جارٍ التحقّق من GitHub…',
+  'Update available • Build {version} • {size} MB': 'تحديث متاح • الإصدار {version} • {size} ميغابايت',
+  'No newer Android release found.': 'لم يُعثر على إصدار Android أحدث.',
+  'Could not check GitHub. Try again when you are online.': 'تعذّر التحقّق من GitHub. أعد المحاولة عند الاتصال بالإنترنت.',
+  'Turn off offline-only mode before downloading an update.': 'أوقف وضع عدم الاتصال قبل تنزيل التحديث.',
+  'Connect to unmetered Wi-Fi before starting the update.': 'اتصل بشبكة واي فاي غير محدودة قبل بدء التحديث.',
+  'Download build {version} on unmetered Wi-Fi? ({size} MB)': 'هل تريد تنزيل الإصدار {version} عبر واي فاي غير محدودة؟ ({size} ميغابايت)',
+  'Starting download...': 'جارٍ بدء التنزيل…'
+});
+
+Object.assign(arabic, {
+  'Play in Android background': 'شغّل في خلفية Android',
+  'Preparing local audio for Android playback…': 'جارٍ تجهيز الصوت المحلي لتشغيله في Android…',
+  'Use Android’s media notification to control local playback.': 'استخدم إشعار الوسائط في Android للتحكم في هذا المقطع.',
+  'Choose an imported local audio file for Android playback.': 'اختر ملفًا صوتيًا محليًا مستوردًا لتشغيله في Android.',
+  'Could not prepare local audio for Android playback.': 'تعذّر تجهيز الصوت المحلي لتشغيله في Android.',
+  'Could not start Android playback. Try playing the track in Musicy.': 'تعذّر بدء التشغيل في Android. جرّب تشغيل المقطع في Musicy.',
+  'Play now': 'شغّل الآن',
+  'Add to queue': 'أضف إلى قائمة الانتظار',
+  'Play next': 'شغّل التالي',
+  'Add to playlist': 'أضف إلى قائمة تشغيل',
+  'Remove from Liked Songs': 'أزل من المفضلة',
+  'Save to Liked Songs': 'احفظ في المفضلة',
+  'Attach offline audio': 'أرفق ملفًا للتشغيل دون اتصال',
+  'Remove from queue': 'أزل من قائمة الانتظار',
+  'More actions': 'إجراءات أخرى'
+});
+
+function preference(key, values, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    if (values.has(value)) return value;
+  } catch {}
+  return fallback;
+}
+
+function persist(key, value) {
+  try { localStorage.setItem(key, value); } catch {}
+}
+
+let theme = preference(THEME_KEY, themes, 'dark');
+let language = preference(LANGUAGE_KEY, languages, 'en');
+
+export function translate(message, values = {}) {
+  const localized = language === 'ar' && Object.hasOwn(arabic, message) ? arabic[message] : message;
+  return localized.replace(/\{(\w+)\}/g, (placeholder, key) => values[key] ?? placeholder);
+}
+
+const messageValues = new WeakMap();
+export function setInterfaceMessage(node, message, values = {}) {
+  node.dataset.message = message;
+  messageValues.set(node, values);
+  node.textContent = translate(message, values);
+}
+
+export const interfaceLanguage = () => language;
+
+export function resolvedTheme(value, systemDark) {
+  return value === 'system' ? (systemDark ? 'dark' : 'light') : value;
+}
+
+export function bindInterfacePreferences(settings) {
+  const root = document.documentElement;
+  const system = matchMedia('(prefers-color-scheme: dark)');
+  const themeSelect = settings.querySelector('#musicyTheme');
+  const languageSelect = settings.querySelector('#musicyLanguage');
+
+  function applyTheme() {
+    const current = resolvedTheme(theme, system.matches);
+    root.dataset.theme = current;
+    root.classList.toggle('wa-dark', current === 'dark');
+    root.classList.toggle('wa-light', current === 'light');
+    document.querySelector('meta[name="theme-color"]').content = current === 'dark' ? '#111d37' : '#eaf2fc';
+  }
+
+  function applyLanguage() {
+    root.lang = language;
+    root.dir = language === 'ar' ? 'rtl' : 'ltr';
+    for (const node of document.querySelectorAll('[data-message], [data-label], [data-placeholder], [data-tooltip]')) {
+      if (node.dataset.message) node.textContent = translate(node.dataset.message, messageValues.get(node));
+      if (node.dataset.label) node.setAttribute('aria-label', translate(node.dataset.label));
+      if (node.dataset.placeholder) node.setAttribute('placeholder', translate(node.dataset.placeholder));
+      if (node.dataset.tooltip) node.setAttribute('title', translate(node.dataset.tooltip));
+    }
+  }
+
+  themeSelect.value = theme;
+  languageSelect.value = language;
+  themeSelect.onchange = () => {
+    if (!themes.has(themeSelect.value)) return;
+    theme = themeSelect.value;
+    persist(THEME_KEY, theme);
+    applyTheme();
+  };
+  languageSelect.onchange = () => {
+    if (!languages.has(languageSelect.value) || languageSelect.value === language) return;
+    language = languageSelect.value;
+    persist(LANGUAGE_KEY, language);
+    applyLanguage();
+    document.dispatchEvent(new Event('musicy-language'));
+  };
+  system.addEventListener('change', () => { if (theme === 'system') applyTheme(); });
+  applyTheme();
+  applyLanguage();
+}

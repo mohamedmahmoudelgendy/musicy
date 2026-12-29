@@ -1,8 +1,8 @@
 <resources>
-    <style name="MusicyTheme" parent="android:style/Theme.Material.NoActionBar">
+    <style name="MusicyBaseTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#111d37</item>
         <item name="android:statusBarColor">#111d37</item>
         <item name="android:navigationBarColor">#111d37</item>
-        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
     </style>
+    <style name="MusicyTheme" parent="MusicyBaseTheme" />
 </resources>

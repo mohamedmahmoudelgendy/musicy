@@ -1,6 +1,8 @@
 import { isCatalogTrack } from './catalog.js';
-import { makeQueueEntry, trimQueueHistory } from './playback-queue.js';
+import { nativePlaybackCheckpoint, releaseNativePlayback } from './local-playback.js';
+import { insertPlayNextOrder, makeQueueEntry, restoreUpcomingOrder, trimQueueHistory } from './playback-queue.js';
 import { chooseRecordingAudio, nextRecordingSources } from './recording-audio.js';
+import { privateHistoryEnabled, privateHistoryRevision } from './storage.js';
 
 export class Playback {
   #state;
@@ -9,20 +11,46 @@ export class Playback {
   #persist;
   #onQueueChanged;
   #onPlayed;
+  #beforeTrackEnd;
+  #sleepSetting;
+  #sleepHandoff;
   #loadTrack;
   #trackLoad;
   #objectUrl;
   #fallback;
+  #pendingRestore = 0;
+  get shuffleActive() { return Array.isArray(this.#state.shuffleOrder); }
 
-  constructor({ state, audio, view, persist, onQueueChanged, onPlayed, loadTrack }) {
+  constructor({ state, audio, view, persist, onQueueChanged, onPlayed, loadTrack, beforeTrackEnd, sleepSetting, sleepHandoff }) {
     this.#state = state;
     this.#audio = audio;
     this.#view = view;
     this.#persist = persist;
     this.#onQueueChanged = onQueueChanged;
     this.#onPlayed = onPlayed;
+    this.#beforeTrackEnd = beforeTrackEnd;
+    this.#sleepSetting = sleepSetting;
+    this.#sleepHandoff = sleepHandoff;
     this.#loadTrack = loadTrack;
   }
+
+  localPlaybackQueue(track) {
+    const tracks = this.#state.queue;
+    let selected = tracks.findIndex(item => track.uid && item.uid === track.uid);
+    if (selected < 0 && tracks[this.#state.currentIndex]?.id === track.id) selected = this.#state.currentIndex;
+    if (selected < 0) selected = tracks.findIndex(item => item.id === track.id);
+    return {
+      tracks: selected < 0 ? [track] : tracks.slice(),
+      selected: Math.max(0, selected),
+      repeat: this.#state.repeatMode,
+      position: selected === this.#state.currentIndex && selected >= 0
+        ? (this.#audio.src ? this.#audio.currentTime : this.#pendingRestore) : 0,
+      sleep: this.#sleepSetting?.(),
+      volume: this.#state.muted ? 0 : this.#state.volume
+    };
+  }
+
+  handoffSleepTimer() { this.#sleepHandoff?.(); }
 
   get isLoading() {
     return Boolean(this.#trackLoad);
@@ -51,14 +79,26 @@ export class Playback {
     }
     const entry = makeQueueEntry(track);
     const insertAt = this.#state.currentIndex >= 0 ? this.#state.currentIndex + 1 : this.#state.queue.length;
+    if (this.shuffleActive) insertPlayNextOrder(this.#state.shuffleOrder, this.#state.queue.slice(insertAt), entry);
     this.#state.queue.splice(insertAt, 0, entry);
     this.loadAndPlayIndex(insertAt, true);
   }
 
-  enqueueTrack(track, playIfIdle = true) {
+  enqueueNext(track) {
+    if (!isCatalogTrack(track) || track.playable === false) return;
+    const insertAt = this.#state.currentIndex >= 0 ? this.#state.currentIndex + 1 : this.#state.queue.length;
+    const entry = makeQueueEntry(track);
+    if (this.shuffleActive) insertPlayNextOrder(this.#state.shuffleOrder, this.#state.queue.slice(insertAt), entry);
+    this.#state.queue.splice(insertAt, 0, entry);
+    this.#onQueueChanged();
+    this.#persist();
+  }
+
+  enqueueTrack(track, playIfIdle = false) {
     if (!isCatalogTrack(track) || track.playable === false) return;
     const entry = makeQueueEntry(track);
     this.#state.queue.push(entry);
+    if (this.shuffleActive) this.#state.shuffleOrder.push(entry.uid);
     const idx = this.#state.queue.length - 1;
     this.#onQueueChanged();
     this.#persist();
@@ -68,19 +108,18 @@ export class Playback {
   }
 
   playTrackList(tracks, replaceQueue = true) {
-    const valid = (tracks || []).filter(isCatalogTrack);
+    const valid = (tracks || []).filter(track => isCatalogTrack(track) && track.playable !== false);
     if (valid.length === 0) return;
     if (replaceQueue) {
+      this.#state.shuffleOrder = null;
       this.#state.queue = valid.map(makeQueueEntry);
       this.loadAndPlayIndex(0, true);
     } else {
-      const startIdx = this.#state.queue.length;
-      valid.forEach((t) => this.#state.queue.push(makeQueueEntry(t)));
+      const entries = valid.map(makeQueueEntry);
+      this.#state.queue.push(...entries);
+      if (this.shuffleActive) this.#state.shuffleOrder.push(...entries.map(track => track.uid));
       this.#onQueueChanged();
       this.#persist();
-      if (this.#state.currentIndex === -1) {
-        this.loadAndPlayIndex(startIdx, true);
-      }
     }
   }
 
@@ -90,13 +129,54 @@ export class Playback {
     return true;
   }
 
+  restoreSelection(position = 0) {
+    this.#cancelTrackLoad();
+    this.#resetAudioSource();
+    this.#pendingRestore = Math.max(0, Number(position) || 0);
+    this.refreshSelectionView();
+    this.#view.updatePlayPauseUI(false);
+    this.#onQueueChanged();
+    this.#persist(this.#pendingRestore);
+  }
+
+  refreshSelectionView() {
+    const item = this.#state.queue[this.#state.currentIndex];
+    this.#view.updateDeckUI(item || null);
+    if (!this.#audio.src) this.#view.showRestoredPosition?.(this.#pendingRestore, item);
+    this.#view.updateTransportAvailability(this);
+  }
+
+  stopOnlinePlayback() {
+    if (!this.isLoading && this.#audio.src.startsWith('blob:')) return;
+    const position = this.#audio.currentTime || this.#pendingRestore;
+    this.restoreSelection(position);
+  }
+
+  refreshDeviceLibrary(previousTrack) {
+    if (previousTrack && this.#state.currentIndex < 0) {
+      this.restoreSelection(0);
+      return;
+    }
+    this.refreshSelectionView();
+    this.#onQueueChanged();
+    this.#persist();
+  }
+
   async loadAndPlayIndex(index, autoPlay = true, restoreTime = 0, previousDetails) {
     if (index < 0 || index >= this.#state.queue.length) return;
     const item = this.#state.queue[index];
-    if (!isCatalogTrack(item)) return;
+    if (!isCatalogTrack(item) || item.playable === false) return;
+    if (!autoPlay) {
+      this.#state.currentIndex = trimQueueHistory(this.#state.queue, index, this.#state.repeatMode);
+      this.restoreSelection(restoreTime);
+      return;
+    }
+    this.#pendingRestore = 0;
     this.#cancelTrackLoad();
     this.#state.currentIndex = trimQueueHistory(this.#state.queue, index, this.#state.repeatMode);
     const request = new AbortController();
+    const privateAtStart = privateHistoryEnabled();
+    const historyRevision = privateHistoryRevision();
     this.#trackLoad = request;
     this.#resetAudioSource();
     this.#view.updateDeckUI(item);
@@ -106,6 +186,8 @@ export class Playback {
     let details;
     let source;
     try {
+      await releaseNativePlayback();
+      request.signal.throwIfAborted();
       const signal = request.signal;
       details = previousDetails || await this.#loadTrack(item, signal);
       if (details.sources) {
@@ -115,14 +197,19 @@ export class Playback {
         if (source?.objectUrl) URL.revokeObjectURL(source.objectUrl);
         return;
       }
-      item.title = details.title || item.title;
-      item.artist = details.artist || item.artist;
-      item.album = details.album || item.album;
-      item.duration = details.duration || item.duration;
-      item.artworkUrl = details.artworkUrl || item.artworkUrl;
-    } catch {
+      if (item.sourceType !== 'device') {
+        item.title = details.title || item.title;
+        item.artist = details.artist || item.artist;
+        item.album = details.album || item.album;
+        item.duration = details.duration || item.duration;
+        item.artworkUrl = details.artworkUrl || item.artworkUrl;
+      }
+    } catch (error) {
       if (this.#trackLoad === request && this.#state.queue[this.#state.currentIndex] === item) {
-        this.#view.showAlbumatyPlaybackError(item);
+        if (error?.name === 'NotAllowedError') {
+          this.#view.showPlaybackSource(error.message);
+          this.#view.updatePlayPauseUI(false);
+        } else this.#view.showAlbumatyPlaybackError(item);
       }
       return;
     } finally {
@@ -151,7 +238,7 @@ export class Playback {
     this.#view.updateDeckUI(item);
     if (details.local || source) this.#view.showPlaybackSource('Audio · '+(details.local ? [details.sourceLabel, 'On device'].filter(Boolean).join(' · ') : source.label));
     this.#onQueueChanged();
-    this.#onPlayed(item);
+    if (!privateAtStart && historyRevision === privateHistoryRevision() && !privateHistoryEnabled()) this.#onPlayed(item);
     this.#persist(restoreTime);
 
     if (autoPlay) {
@@ -176,22 +263,43 @@ export class Playback {
 
   togglePlayPause() {
     if (this.#state.queue.length === 0 || this.#trackLoad) return;
+    const native = globalThis.window?.MusicyLocalPlayback;
+    const checkpoint = this.#audio.paused ? nativePlaybackCheckpoint(native, this.#state.queue) : null;
+    if (checkpoint) {
+      this.loadAndPlayIndex(checkpoint.index, true, checkpoint.position);
+      return;
+    }
     if (this.#state.currentIndex === -1) {
       this.loadAndPlayIndex(0, true);
       return;
     }
     if (!this.#audio.src) {
-      this.loadAndPlayIndex(this.#state.currentIndex, true);
+      this.loadAndPlayIndex(this.#state.currentIndex, true, this.#pendingRestore);
       return;
     }
     if (this.#audio.paused) {
-      this.#audio.play().catch(() => {});
+      const source = this.#audio.src;
+      const selected = this.#state.queue[this.#state.currentIndex];
+      releaseNativePlayback().then(() => {
+        if (!this.isLoading && this.#audio.src === source && this.#state.queue[this.#state.currentIndex] === selected) {
+          return this.#audio.play();
+        }
+      }).catch(() => {});
     } else {
       this.#audio.pause();
     }
   }
 
+  pausePlayback() {
+    if (this.#trackLoad) this.restoreSelection(this.#audio.currentTime || 0);
+    else this.#audio.pause();
+  }
+
   playNext(fromEnded = false) {
+    if (fromEnded && this.#beforeTrackEnd?.()) {
+      this.#view.updatePlayPauseUI(false);
+      return;
+    }
     if (this.#state.queue.length === 0) return;
     if (fromEnded && this.#state.repeatMode === 'one') {
       this.#audio.currentTime = 0;
@@ -251,21 +359,27 @@ export class Playback {
   }
 
   shuffleQueue() {
-    if (this.#state.queue.length < 2) return;
-    const start = this.#state.repeatMode === 'all' ? 0 : this.#state.currentIndex + 1;
-    const curUid = this.#state.queue[this.#state.currentIndex]?.uid || null;
-    for (let i = this.#state.queue.length - 1; i > start; i--) {
-      const j = start + Math.floor(Math.random() * (i - start + 1));
-      [this.#state.queue[i], this.#state.queue[j]] = [this.#state.queue[j], this.#state.queue[i]];
+    const queue = this.#state.queue;
+    const start = Math.max(0, this.#state.currentIndex + 1);
+    let upcoming = queue.slice(start);
+    if (this.shuffleActive) {
+      upcoming = restoreUpcomingOrder(upcoming, this.#state.shuffleOrder);
+      this.#state.shuffleOrder = null;
+    } else {
+      if (upcoming.length < 2) return;
+      this.#state.shuffleOrder = upcoming.map(t => t.uid);
+      for (let i = upcoming.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [upcoming[i], upcoming[j]] = [upcoming[j], upcoming[i]];
+      }
     }
-    if (curUid) {
-      this.#state.currentIndex = this.#state.queue.findIndex((q) => q.uid === curUid);
-    }
+    queue.splice(start, upcoming.length, ...upcoming);
     this.#onQueueChanged();
     this.#persist();
   }
 
   clearQueue() {
+    this.#state.shuffleOrder = null;
     this.#cancelTrackLoad();
     this.#state.queue = [];
     this.#state.currentIndex = -1;

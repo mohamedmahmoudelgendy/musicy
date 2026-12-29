@@ -1,4 +1,8 @@
 import { icon } from './vendor-ui.js';
+import { allowArtwork } from './network-policy.js';
+
+const artworkImages = new WeakMap();
+let artworkObserver;
 
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -45,9 +49,56 @@ export function appendArtwork(container, src) {
   artwork.alt = '';
   artwork.loading = 'lazy';
   artwork.decoding = 'async';
-  artwork.addEventListener('error', () => artwork.remove(), { once: true });
-  artwork.src = src;
+  setArtworkImage(artwork, src);
   container.append(artwork);
+}
+
+export function setArtworkImage(image, source, fallback = '') {
+  const sources = [...new Set([...(Array.isArray(source) ? source : [source]), fallback]
+    .filter(value => typeof value === 'string' && value))];
+  let state = artworkImages.get(image);
+  if (!state) {
+    state = { sources: [], failed: new Set(), visible: false };
+    artworkImages.set(image, state);
+    image.dataset.artworkSource = '';
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.addEventListener('error', () => {
+      const failed = image.getAttribute('src');
+      if (failed) state.failed.add(failed);
+      applyArtworkImage(image, state);
+    });
+    if (typeof IntersectionObserver === 'function') {
+      artworkObserver ||= new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          const observed = artworkImages.get(entry.target);
+          observed.visible = entry.isIntersecting;
+          applyArtworkImage(entry.target, observed);
+          if (!entry.target.isConnected) artworkObserver.unobserve(entry.target);
+        }
+      });
+      artworkObserver.observe(image);
+    }
+  }
+  if (sources.join('\n') !== state.sources.join('\n')) {
+    state.sources = sources;
+    state.failed.clear();
+  }
+  applyArtworkImage(image, state);
+}
+
+function applyArtworkImage(image, state) {
+  const src = state.sources.find(source => !state.failed.has(source)
+    && allowArtwork(source, undefined, { visible: state.visible }));
+  if (src && image.getAttribute('src') !== src) image.src = src;
+  else if (!src) image.removeAttribute('src');
+  image.classList.toggle('artwork-empty', !src);
+}
+
+export function refreshArtworkImages() {
+  for (const image of document.querySelectorAll('img[data-artwork-source]')) {
+    applyArtworkImage(image, artworkImages.get(image));
+  }
 }
 
 export function formatTime(sec) {

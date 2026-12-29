@@ -2,17 +2,34 @@ const lifetime = 30 * 60 * 1000;
 const limit = 24;
 const byteLimit = 80 * 1024 * 1024;
 const entries = new Map();
+let bytes = 0;
+
+function discard(url) {
+  const entry = entries.get(url);
+  if (!entry) return;
+  bytes -= entry.blob.size;
+  entries.delete(url);
+}
+
+function current(url) {
+  const entry = entries.get(url);
+  if (!entry) return;
+  entries.delete(url);
+  entries.set(url, entry);
+  return entry.blob;
+}
 
 function expire() {
   const now = Date.now();
   for (const [key, entry] of entries) {
-    if (now - entry.time >= lifetime) entries.delete(key);
+    if (now - entry.time >= lifetime) discard(key);
   }
 }
 
 export async function listeningAudio(url, signal, track) {
   expire();
-  if (entries.has(url)) return entries.get(url).blob;
+  const cached = current(url);
+  if (cached) return cached;
   const response = await fetch(url, { signal });
   if (!response.ok || !response.headers.get('Content-Type')?.startsWith('audio/')) {
     throw Error('Audio unavailable');
@@ -20,30 +37,28 @@ export async function listeningAudio(url, signal, track) {
   const blob = await response.blob();
   if (!blob.size) throw Error('Empty audio');
   if (blob.size <= byteLimit) {
-    entries.delete(url);
+    discard(url);
     entries.set(url, { blob, time: Date.now(), title: track?.title, artist: track?.artist, trackId: track?.cacheId });
-    let bytes = [...entries.values()].reduce((total, entry) => total + entry.blob.size, 0);
-    while (entries.size > limit || bytes > byteLimit) {
-      const first = entries.keys().next().value;
-      bytes -= entries.get(first).blob.size;
-      entries.delete(first);
-    }
+    bytes += blob.size;
+    while (entries.size > limit || bytes > byteLimit) discard(entries.keys().next().value);
   }
   return blob;
 }
 
 export function cachedListeningAudio(url) {
   expire();
-  return entries.get(url)?.blob;
+  return current(url);
 }
 
 export function listeningCacheItems() {
   expire();
-  return [...entries].map(([url, entry]) => ({ ...entry, url }));
+  return [...entries].map(([url, { title, artist, trackId, time, blob }]) => ({
+    url, title, artist, trackId, time, size: blob.size
+  }));
 }
 
 export function removeListeningCache(url) {
-  entries.delete(url);
+  discard(url);
 }
 
-setInterval(expire, 60_000);
+if (typeof window !== 'undefined') window.setInterval(expire, 60_000);

@@ -1,0 +1,8 @@
+<resources>
+    <string name="local_playback">تشغيل الصوت المحلي</string>
+    <string name="playback_pause">إيقاف مؤقت</string>
+    <string name="playback_play">تشغيل</string>
+    <string name="playback_stop">إيقاف</string>
+    <string name="playback_previous">السابق</string>
+    <string name="playback_next">التالي</string>
+</resources>

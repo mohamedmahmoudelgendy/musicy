@@ -82,13 +82,20 @@ const live = /(?:^| )(?:live|concert|لايف|حفل(?:[هة]|ات)?)(?= |$)/g;
 const remix = /(?:^| )(?:remix|ريمكس)(?= |$)/g;
 const cover = /(?:^| )(?:cover|كوفر)(?= |$)/g;
 const preview = /(?:^| )(?:preview|snippet|sample|مقتطف|معاين[هة])(?!\S)/g;
-const edit = /(?:^| )(?:acoustic|instrumental|radio edit|sped up|slowed|demo)(?!\S)/g;
+const recordingQualifiers = [
+  ['acoustic', /(?:^| )acoustic(?= |$)/g],
+  ['instrumental', /(?:^| )instrumental(?= |$)/g],
+  ['radio-edit', /(?:^| )radio edit(?= |$)/g],
+  ['sped-up', /(?:^| )sped up(?= |$)/g],
+  ['slowed', /(?:^| )slowed(?= |$)/g],
+  ['demo', /(?:^| )demo(?= |$)/g]
+];
 
 export function versionedQuery(value) {
   const spelling = spellingKey(value);
   let title = spelling;
   const variants = [];
-  for (const [variant, pattern] of [['preview', preview], ['live', live], ['remix', remix], ['cover', cover], ['edit', edit]]) {
+  for (const [variant, pattern] of [['preview', preview], ['live', live], ['remix', remix], ['cover', cover], ...recordingQualifiers]) {
     if (title.search(pattern) < 0) continue;
     title = title.replace(pattern, ' ').replace(/\s+/g, ' ').trim();
     variants.push(variant);

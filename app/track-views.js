@@ -2,6 +2,7 @@ import { els } from './app-dom.js';
 import { isLiked, state } from './app-state.js';
 import { albumatyArtworkUrl } from './catalog.js';
 import { updateTrackPlayButton } from './player-view.js';
+import { metadataSources } from './search-metadata.js';
 import { appendArtwork, appendSourceBadge, el, formatTime, iconButton } from './ui-elements.js';
 import { icon } from './vendor-ui.js';
 
@@ -37,7 +38,7 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
   }
 
   function queueButton(track) {
-    return iconButton('queue-add', `Add ${track.title} to queue`, () => player.enqueueTrack(track, true));
+    return iconButton('queue-add', `Add ${track.title} to queue`, () => player.enqueueTrack(track, false));
   }
 
   function libraryButtons(track) {
@@ -59,7 +60,7 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
     const art = el('div', 'card-art');
     art.style.background = track.accent || 'linear-gradient(135deg, #0d9488, #1e293b)';
     addTrackArtwork(art, track);
-    appendSourceBadge(art, track.sourceLabel);
+    for (const source of metadataSources(track)) appendSourceBadge(art, source);
 
     art.appendChild(bindTrackPlayback(card, track, 'card-play-fab'));
 
@@ -71,7 +72,7 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
 
     const footer = el('div', 'card-footer');
     const actions = el('div', 'card-actions');
-    actions.append(...libraryButtons(track), queueButton(track));
+    actions.append(...libraryButtons(track), queueButton(track), trackContextMenu.moreButton(track));
     footer.append(actions);
 
     card.append(art, info, footer);
@@ -102,14 +103,14 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
       artist.type='button';
       artist.onclick=()=>document.dispatchEvent(new CustomEvent('alpha-artist',{detail:track}));
       sub.append(artist);
-      appendSourceBadge(sub, track.sourceLabel && 'Catalog · '+track.sourceLabel);
+      for (const source of metadataSources(track)) appendSourceBadge(sub, source);
     }
     meta.appendChild(sub);
 
     const dur = el('span', 'row-duration', track.duration ? formatTime(track.duration) : '');
 
     const actions = el('div', 'row-actions');
-    actions.append(...libraryButtons(track), queueButton(track));
+    actions.append(...libraryButtons(track), queueButton(track), trackContextMenu.moreButton(track));
 
     if (onRemoveFromContext) {
       actions.append(iconButton('close', `Remove ${track.title} from playlist`, onRemoveFromContext));

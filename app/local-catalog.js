@@ -1,3 +1,6 @@
+import { albumMetadataMatch, artistNames, fuzzyArtistMatch, mergeMetadataRows, metadataSources, trackMetadataMatch, verifiedArtistMatch } from './search-metadata.js';
+import { loadArtistIdentities, resolveArtist } from './artist-identity.js';
+import { combineArtistDirectories } from './artist-directory.js';
 import { catalogStore } from './catalog-store.js';
 import { restoreAlbumatyTrack } from './catalog.js';
 import { officialDirectory } from './official-catalog.js';
@@ -8,7 +11,7 @@ const LIMIT = 100;
 const DIRECTORY_MAX_AGE = 15 * 60 * 1000;
 const artistIdentity = (id) => `artist:albumaty:${id}`;
 const recordingIdentity = (id) => `recording:${id}`;
-const names = (value, key = searchKey) => [value.title, ...(value.aliases || [])].map(key).filter(Boolean);
+const names = (value, key = searchKey) => [value.title, ...(value.aliases || []), ...(value.metadataAliases || [])].map(key).filter(Boolean);
 
 export class LocalCatalog {
   #db;
@@ -54,6 +57,20 @@ export class LocalCatalog {
     if (changed) this.#reindex();
   }
 
+  updateDeviceDirectory(id, directory) {
+    const recording = this.recording(id);
+    this.#cached.delete(id);
+    this.#transaction(() => {
+      this.#directories.delete(id);
+      this.#trackReferences.delete(id);
+      if (recording?.sourceType === 'device' && recording.id === id) {
+        this.#tracks.delete(recording.recordingId);
+        this.#db.exec('DELETE FROM entries WHERE identity = ?', { bind: [recording.recordingId] });
+      }
+    });
+    if (directory) this.rememberDirectory(id, directory, false);
+  }
+
   #transaction(update) {
     this.#db.transaction(update);
   }
@@ -67,46 +84,56 @@ export class LocalCatalog {
     });
   }
 
+  #indexArtistNames(artist) {
+    for (const [index, key] of [[this.#artistNames, searchKey], [this.#artistSpellings, spellingKey], [this.#compactArtists, compactSearchKey]]) {
+      for (const name of new Set(names(artist, key))) {
+        const entries = index.get(name) || [];
+        if (!entries.includes(artist)) entries.push(artist);
+        index.set(name, entries);
+      }
+    }
+    this.#index(artist.artistId, 'artist', artist);
+  }
+
   #addArtist(value) {
+    value = resolveArtist(value);
     const id = value.artistId || artistIdentity(value.id);
     const prior = this.#artists.get(id);
     if (prior) {
-      Object.assign(prior.externalIds,value.externalIds || {});
+      prior.externalIds = { ...value.externalIds, ...prior.externalIds };
+      prior.metadataSources = [...new Set([...metadataSources(prior), ...metadataSources(value)])];
       const added=(value.aliases || []).filter(a=>!prior.aliases?.includes(a));
       prior.aliases=[...new Set([...(prior.aliases || []),...added])];
-      this.#index(id,'artist',prior);
+      prior.metadataAliases = [...new Set([...artistNames(prior), ...artistNames(value)])].filter(name => name !== prior.title);
+      this.#indexArtistNames(prior);
       return prior;
     }
-    if (value.externalIds?.youtube) {
-      const linked = [...this.#artists.values()].filter(a => a.externalIds.youtube === value.externalIds.youtube ||
-        (a.externalIds.albumaty && a.aliases?.some(alias => compactSearchKey(alias) === compactSearchKey(value.title))));
-      if (linked.length === 1 && (!linked[0].externalIds.youtube || linked[0].externalIds.youtube === value.externalIds.youtube)) {
-        linked[0].externalIds.youtube = value.externalIds.youtube;
-        this.#artists.set(id,linked[0]);
+    if (value.externalIds && Object.keys(value.externalIds).length && (!value.externalIds.albumaty || value.refs.length > 1)) {
+      const linked = [...new Set(this.#artists.values())].filter(artist => verifiedArtistMatch(artist, value));
+      if (linked.length === 1) {
+        const [primary] = mergeMetadataRows('artist', linked, [value]);
+        Object.assign(linked[0], primary);
+        this.#artists.set(id, linked[0]);
+        this.#indexArtistNames(linked[0]);
         return linked[0];
       }
     }
     const externalIds = value.externalIds || { albumaty: value.id };
     const title = externalIds.albumaty ? value.title.replace(/^[اأإ]غان[يى]\s+/u, '') : value.title;
-    const artist = { ...value, title, artistId: id, externalIds };
+    const artist = { ...value, title, artistId: id, externalIds, metadataAliases: artistNames({ ...value, title }).filter(name => name !== title) };
     this.#artists.set(id, artist);
-    for (const [index, key] of [[this.#artistNames, searchKey], [this.#artistSpellings, spellingKey], [this.#compactArtists, compactSearchKey]]) {
-      for (const name of new Set(names(artist, key))) {
-        const entries = index.get(name) || [];
-        entries.push(artist);
-        index.set(name, entries);
-      }
-    }
-    this.#index(id, 'artist', artist);
+    this.#indexArtistNames(artist);
     return artist;
   }
 
   #addTrack(value, directoryArtist) {
     const albumatyId = value.id.startsWith('albumaty-') ? value.id.slice(9) : undefined;
     const identity = this.#recordings[albumatyId];
-    const id = identity?.musicbrainzId
+    const baseId = identity?.musicbrainzId
       ? `recording:musicbrainz:${identity.musicbrainzId}`
       : (value.recordingId || recordingIdentity(value.id));
+    const variant = recordingVersion(value);
+    const id = variant && identity?.musicbrainzId ? `${baseId}:${variant}` : baseId;
     const artist = directoryArtist || (value.artistId && this.artist(value.artistId));
     const existing = this.#tracks.get(id);
     this.#trackReferences.set(value.id, id);
@@ -116,7 +143,7 @@ export class LocalCatalog {
       artist: artist?.title || value.artist || existing?.artist || '',
       recordingId: id, duration: identity?.duration || value.duration || 0,
       aliases: identity?.aliases || value.aliases || [],
-      variant: recordingVersion(value),
+      variant,
       externalIds: {
         ...value.externalIds,
         ...(albumatyId ? { albumaty: albumatyId } : {}),
@@ -124,7 +151,7 @@ export class LocalCatalog {
       }
     };
     this.#tracks.set(id, track);
-    this.#index(id, 'track', track, artist ? names(artist) : [searchKey(track.artist)]);
+    this.#index(id, 'track', track, [...(artist ? names(artist) : artistNames({ title: track.artist }).map(searchKey)), searchKey(track.album || '')]);
     return track;
   }
 
@@ -139,14 +166,14 @@ export class LocalCatalog {
     const phrase = searchKey(query).replace(/^اغنيه +/u,'');
     let best;
     for (const artist of new Set(this.#artists.values())) {
-      for (const alias of names(artist)) {
+      for (const alias of artistNames(artist).map(searchKey).filter(Boolean)) {
         const padded = ' '+phrase+' ';
-        if (padded.includes(' '+alias+' ') && (!best || alias.length > best.length)) {
-          best = {artist, length:alias.length, title:padded.replace(' '+alias+' ',' ').trim()};
-        }
+        if (!padded.includes(' '+alias+' ')) continue;
+        if (!best || alias.length > best.length) best = {artist, length:alias.length, title:padded.replace(' '+alias+' ',' ').trim()};
+        else if (alias.length === best.length && artist !== best.artist) best.ambiguous = true;
       }
     }
-    return best;
+    return best?.ambiguous ? undefined : best;
   }
 
   artist(id) {
@@ -170,10 +197,12 @@ export class LocalCatalog {
       ...directory, fetchedAt: cache ? Date.now() : directory.fetchedAt,
       catalogArtist: directory.catalogArtist || this.artist(id)
     };
-    this.#cached.set(id, structuredClone(cached));
+    const snapshot = structuredClone(cached);
+    this.#cached.set(id, snapshot);
     this.#transaction(() => this.#addDirectory(id, cached));
-    if (cache) catalogStore.cacheDirectory(id, cached)
-      .then(stored => { if (!stored) this.forgetCachedDirectories([id]); }).catch(() => {});
+    if (cache) catalogStore.cacheDirectory(id, cached).then(stored => {
+      if (!stored && this.#cached.get(id) === snapshot) this.forgetCachedDirectories([id]);
+    }).catch(() => {});
     return this.directory(id);
   }
 
@@ -185,20 +214,49 @@ export class LocalCatalog {
         const match = known || matchCatalogRecording(track, this.#tracks.values(), (id) => this.artist(id));
         if (!match) return this.#addTrack(track);
         this.#trackReferences.set(track.id, match.recordingId);
+        match.metadataSources = [...new Set([...metadataSources(match), ...metadataSources(track)])];
         return match;
       });
     });
     return result;
   }
 
+  artistMetadataDirectory(item, ...extras) {
+    const directories = [...extras.filter(Boolean)];
+    const candidates = [...this.#directories].flatMap(([id, directory]) => {
+      const candidate = this.artist(directory.catalogArtist?.artistId || id) || directory.catalogArtist;
+      return candidate && verifiedArtistMatch(item, candidate) ? [{ candidate, directory }] : [];
+    });
+    const [primary] = mergeMetadataRows('artist', [item], candidates.map(row => row.candidate));
+    const artistIds = new Set([item.artistId, item.id, primary.canonicalId, ...(primary.metadataIdentities || [])].filter(Boolean));
+    for (const { candidate, directory } of candidates) {
+      if (!verifiedArtistMatch(primary, candidate)) continue;
+      directories.push(directory);
+      if (candidate.artistId) artistIds.add(candidate.artistId);
+    }
+    for (const directory of directories) {
+      if (directory.catalogArtist?.artistId) artistIds.add(directory.catalogArtist.artistId);
+    }
+    const tracks = [...this.#tracks.values()].filter(track => track.artistId && artistIds.has(track.artistId));
+    if (!directories.length && !tracks.length) return undefined;
+    const sources = extras.find(row => row?.sourceDirectories) ||
+      directories.filter(row => row.sourceDirectories).sort((a, b) =>
+        (b.fetchedAt || 0) - (a.fetchedAt || 0))[0] || {};
+    const unique = [...new Set(directories)];
+    return { ...sources, ...combineArtistDirectories(primary, [...unique, { tracks }], sources.coverage || []) };
+  }
+
   albumsMatching(phrase) {
-    const albums = new Map();
+    const albums = [];
     for (const directory of this.#directories.values()) {
       for (const album of directory.albums || []) {
-        if (searchKey(album.title).includes(phrase)) albums.set(album.id, album);
+        if (albumMetadataMatch(phrase, album, directory.catalogArtist)) {
+          albums.push({ ...album, artist: album.artist || directory.catalogArtist?.title,
+            artistId: album.artistId || directory.catalogArtist?.artistId });
+        }
       }
     }
-    return [...albums.values()];
+    return mergeMetadataRows('album', albums).slice(0, LIMIT);
   }
 
   find(query) {
@@ -208,12 +266,12 @@ export class LocalCatalog {
     const compatibleArtists = variant ? [] : this.#artistNames.get(phrase) ?? [];
     const originalArtists = variant ? [] : this.#artistSpellings.get(spelling) ?? [];
     const exactTitles = originalArtists.filter((artist) => spellingKey(artist.title) === spelling);
-    const preferredArtists = [exactTitles, originalArtists, compatibleArtists, variant ? [] : this.#compactArtists.get(compactSearchKey(phrase)) ?? []].find((group) => group.length) ?? [];
+    const preferredArtists = mergeMetadataRows('artist', [exactTitles, originalArtists, compatibleArtists, variant ? [] : this.#compactArtists.get(compactSearchKey(phrase)) ?? []].find(group => group.length) || []);
     if (preferredArtists.length === 1) {
       const [bestArtist] = preferredArtists;
-      const artists = [bestArtist, ...compatibleArtists.filter((artist) => artist !== bestArtist)];
+      const artists = mergeMetadataRows('artist', [bestArtist], compatibleArtists);
       return {
-        artists, tracks: this.directory(bestArtist.id)?.tracks || [],
+        artists, tracks: this.artistMetadataDirectory(bestArtist)?.tracks || [],
         bestArtist, bestTrack: null, matchedArtist: true
       };
     }
@@ -235,7 +293,7 @@ export class LocalCatalog {
       .sort((left, right) => left.rank - right.rank)
       .map(({ artist }) => artist);
     if (!artists.length && !variant) {
-      artists.push(...[...this.#artists.values()].filter((artist) => names(artist).some((name) => oneEdit(phrase, name))).slice(0, 8));
+      artists.push(...mergeMetadataRows('artist', [...new Set(this.#artists.values())].filter(artist => fuzzyArtistMatch(phrase, artist))).slice(0, 8));
     }
     const tracks = findIds('track', LIMIT).map((id) => this.#tracks.get(id)).filter((track) => track.variant === variant);
     if (!tracks.length && phrase.length >= 5) {
@@ -243,8 +301,7 @@ export class LocalCatalog {
         if (track.variant !== variant) continue;
         const artist = track.artistId && this.artist(track.artistId);
         const titles = names(track);
-        if (titles.some((title) => oneEdit(phrase, title)) ||
-            (artist && titleAndArtistMatch(tokens, titles, names(artist)))) tracks.push(track);
+        if (titles.some(title => oneEdit(phrase, title)) || trackMetadataMatch(phrase, track, artist)) tracks.push(track);
         if (tracks.length >= 12) break;
       }
     }
@@ -260,7 +317,8 @@ export class LocalCatalog {
       const artist = this.artist(track.artistId);
       return titleAndArtistMatch(originalTokens, names(track, spellingKey), names(artist, spellingKey), true);
     });
-    const groups = [exact, exactQualified, exactAliases, qualified, compatible, tracks];
+    const combined = tracks.filter(track => trackMetadataMatch(phrase, track, this.artist(track.artistId)));
+    const groups = [exact, exactQualified, exactAliases, qualified, compatible, combined, tracks];
     const ordered = [...new Map(groups.flat().map((track) => [track.recordingId, track])).values()];
     const preferred = groups.slice(0, -1).find((group) => group.length);
     const bestTrack = preferred?.length === 1 ? preferred[0] : null;
@@ -276,7 +334,8 @@ export function loadLocalCatalog() {
   opening ??= Promise.all([
     import('./catalog-sqlite.js'),
     fetch('./catalog-index.json').then((response) => response.json()),
-    catalogStore.directories().catch(() => [])
+    catalogStore.directories().catch(() => []),
+    loadArtistIdentities()
   ]).then(async ([{ default: init }, seed, cached]) => {
     const sqlite = await init();
     seed.global = await fetch("./global-seed.json").then(r=>r.json());

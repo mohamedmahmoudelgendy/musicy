@@ -6,6 +6,7 @@ import time
 import threading
 from datetime import date, timedelta
 import requests
+import network_usage
 
 _mb_lock = threading.Lock()
 _mb_last = 0.0
@@ -21,7 +22,7 @@ def _mb_get(path, params, bucket):
     with _mb_lock:
         time.sleep(max(0, _mb_last + 1.05 - time.monotonic()))
         _mb_last = time.monotonic()
-        response = requests.get('https://musicbrainz.org/ws/2/' + path,
+        response = network_usage.get('metadata', 'https://musicbrainz.org/ws/2/' + path,
             params=dict(params, fmt='json'), timeout=5,
             headers={'User-Agent': 'AlphaMusic/15 (https://github.com/mohamedmahmoudelgendy/musicy)'})
         response.raise_for_status()
@@ -45,27 +46,27 @@ def identity(resource):
 def candidates(provider, title, artist):
     query = artist + ' ' + title
     if provider == 'audius':
-        r = requests.get('https://api.audius.co/v1/tracks/search', params={'query':query,'limit':12}, timeout=5)
+        r = network_usage.get('metadata', 'https://api.audius.co/v1/tracks/search', params={'query':query,'limit':12}, timeout=5)
         r.raise_for_status()
         return [dict(title=t['title'],artist=t['user']['name'],label='Audius',
                  url='https://api.audius.co/v1/tracks/'+t['id']+'/stream', downloadable=False)
                 for t in r.json()['data'] if not t.get('is_stream_gated') and t.get('is_streamable',True)]
     if provider == 'jamendo' and os.getenv('JAMENDO_CLIENT_ID'):
-        r = requests.get('https://api.jamendo.com/v3.0/tracks/',params={'client_id':os.environ['JAMENDO_CLIENT_ID'],
+        r = network_usage.get('metadata', 'https://api.jamendo.com/v3.0/tracks/',params={'client_id':os.environ['JAMENDO_CLIENT_ID'],
             'artist_name':artist,'namesearch':title,'limit':10,'format':'json'},timeout=5)
         r.raise_for_status()
         return [dict(title=t['name'],artist=t['artist_name'],label='Jamendo',url=t['audio'],
                 downloadUrl=t.get('audiodownload'),downloadable=t.get('audiodownload_allowed',False)) for t in r.json()['results']]
     if provider == 'soundcloud' and os.getenv('SOUNDCLOUD_ACCESS_TOKEN'):
         headers={'Authorization':'OAuth '+os.environ['SOUNDCLOUD_ACCESS_TOKEN']}
-        r=requests.get('https://api.soundcloud.com/tracks',params={'q':query,'access':'playable','limit':8},headers=headers,timeout=5)
+        r=network_usage.get('metadata', 'https://api.soundcloud.com/tracks',params={'q':query,'access':'playable','limit':8},headers=headers,timeout=5)
         r.raise_for_status()
         rows=r.json()
         results=[]
         for t in rows.get('collection',[]) if isinstance(rows,dict) else rows:
             if t.get('access')!='playable' or t['user']['username'].casefold()!=artist.casefold() or not t.get('stream_url'):
                 continue
-            streams=requests.get(t['stream_url'],headers=headers,timeout=5).json()
+            streams=network_usage.get('metadata', t['stream_url'],headers=headers,timeout=5).json()
             url=streams.get('http_mp3_128_url')
             if url:
                 results.append(dict(title=t['title'],artist=artist,label='SoundCloud',url=url,downloadable=False))
@@ -143,7 +144,7 @@ def metadata_album(group):
 def audius_collection(key, artist):
     base='https://api.audius.co/v1/'
     def rows(path, **params):
-        r=requests.get(base+path,params=params,timeout=4)
+        r=network_usage.get('metadata', base+path,params=params,timeout=4)
         r.raise_for_status()
         return r.json()['data']
     if artist:

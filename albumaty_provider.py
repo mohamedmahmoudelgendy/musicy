@@ -5,6 +5,7 @@ from time import monotonic
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
+import network_usage
 import requests
 
 ORIGIN = 'https://www.albumaty.com'
@@ -24,8 +25,8 @@ def source_url(value, *, audio=False):
 
 @lru_cache(maxsize=128)
 def _page(origin, path, query, window):
-    with requests.get(origin + path, params={'q': query} if query else None,
-                      allow_redirects=False, stream=True, timeout=8) as response:
+    with network_usage.stream('metadata', origin + path, params={'q': query} if query else None,
+                              allow_redirects=False, timeout=8) as response:
         if response.status_code == 404:
             raise LookupError(path)
         if response.status_code != 200:

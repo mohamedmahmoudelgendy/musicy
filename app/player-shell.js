@@ -69,16 +69,16 @@ export function mountPlayerShell() {
     <!-- Mobile Bottom Navigation -->
     <nav class="mobile-nav" aria-label="Mobile Navigation">
       <button type="button" class="mobile-nav-btn active" data-nav="home" id="mobNavHome" aria-current="page">
-        <span data-icon="home"></span><span>Home</span>
+        <span data-icon="home"></span><span data-message="Home">Home</span>
       </button>
       <button type="button" class="mobile-nav-btn" data-nav="search" id="mobNavSearch">
-        <span data-icon="search"></span><span>Search</span>
+        <span data-icon="search"></span><span data-message="Search">Search</span>
       </button>
       <button type="button" class="mobile-nav-btn" data-nav="library" id="mobNavLibrary">
-        <span data-icon="library"></span><span>Library</span>
+        <span data-icon="library"></span><span data-message="Library">Library</span>
       </button>
       <button type="button" class="mobile-nav-btn" data-nav="queue" id="mobNavQueue">
-        <span data-icon="queue"></span><span>Queue (<span id="mobQueueCount">0</span>)</span>
+        <span data-icon="queue"></span><span><span data-message="Queue">Queue</span> (<span id="mobQueueCount">0</span>)</span>
       </button>
     </nav>
   `;

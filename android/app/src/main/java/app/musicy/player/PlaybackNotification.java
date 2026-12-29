@@ -71,14 +71,20 @@ public final class PlaybackNotification implements AutoCloseable {
             @Override public void onReceive(Context context, Intent intent) {
                 String command = intent.getStringExtra("command");
                 if ("dismiss".equals(command)) dismiss();
-                else if ("toggle".equals(command) || "next".equals(command) || "previous".equals(command)) {
+                else if ("play".equals(command) || "pause".equals(command)
+                        || "next".equals(command) || "previous".equals(command)) {
                     dispatch(command, 0);
                 }
             }
         };
         IntentFilter filter = new IntentFilter(ACTION);
-        if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(buttons, filter, Context.RECEIVER_NOT_EXPORTED);
-        else activity.registerReceiver(buttons, filter);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.registerReceiver(buttons, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            // Older Android versions enforce the signature permission on broadcast senders.
+            //noinspection UnspecifiedRegisterReceiverFlag
+            activity.registerReceiver(buttons, filter, "app.musicy.player.permission.TRANSPORT", null);
+        }
     }
 
     private void dispatch(String command, long position) {
@@ -87,20 +93,36 @@ public final class PlaybackNotification implements AutoCloseable {
     }
 
     private void dismiss() {
+        if (isPlaybackActive()) dispatch("pause", 0);
         dismissed = true;
-        if (current != null && current.optBoolean("playing")) dispatch("pause", 0);
         session.setActive(false);
         notifications.cancel(ID);
+    }
+
+    void suspendForNativePlayback() {
+        started = false;
+        dismissed = true;
+        session.setActive(false);
+        notifications.cancel(ID);
+    }
+
+    boolean isPlaybackActive() {
+        return !closed && started && !dismissed && current != null
+            && (current.optBoolean("playing") || current.optBoolean("buffering"));
     }
 
     @JavascriptInterface public void update(String json) {
         if (json == null || json.length() > 16_384) return;
         main.post(() -> {
-            if (closed) return;
+            if (closed || PlaybackService.isActive()) return;
             try {
                 current = new JSONObject(json);
                 if (current.optString("title").isEmpty()) {
+                    started = false;
+                    updateArtwork("");
                     session.setActive(false);
+                    session.setPlaybackState(null);
+                    session.setMetadata(null);
                     notifications.cancel(ID);
                     return;
                 }
@@ -119,23 +141,31 @@ public final class PlaybackNotification implements AutoCloseable {
         artworkUrl = url;
         artwork = null;
         if (url.isEmpty()) return;
+        // Web player handles artwork. Never duplicate a remote image transfer in the notification.
+        // Only decode packaged local assets (no API/proxy requests), with a bounded payload.
         artworkWorker.execute(() -> {
             Bitmap cover = null;
             try {
                 URI address = URI.create(url);
-                if ("https".equals(address.getScheme()) ||
-                        ("http".equals(address.getScheme()) && "127.0.0.1".equals(address.getHost())
-                                && address.getPort() == 41735)) {
+                if ("http".equals(address.getScheme()) && "127.0.0.1".equals(address.getHost())
+                        && address.getPort() == 41735 && address.getPath() != null
+                        && !address.getPath().startsWith("/api/")) {
                     URLConnection connection = address.toURL().openConnection();
-                    connection.setConnectTimeout(3500);
-                    connection.setReadTimeout(3500);
-                    try (InputStream input = connection.getInputStream()) {
-                        cover = BitmapFactory.decodeStream(input);
-                        if (cover != null && (cover.getWidth() > 512 || cover.getHeight() > 512)) {
-                            float scale = 512f / Math.max(cover.getWidth(), cover.getHeight());
-                            cover = Bitmap.createScaledBitmap(cover, Math.max(1, (int) (cover.getWidth() * scale)),
-                                    Math.max(1, (int) (cover.getHeight() * scale)), true);
+                    connection.setConnectTimeout(2000);
+                    connection.setReadTimeout(2000);
+                    try (InputStream input = connection.getInputStream(); java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
+                        byte[] buffer = new byte[4096]; int count;
+                        while ((count = input.read(buffer)) != -1) {
+                            if (output.size() + count > 524288) return;
+                            output.write(buffer, 0, count);
                         }
+                        byte[] bytes = output.toByteArray();
+                        BitmapFactory.Options limits = new BitmapFactory.Options(); limits.inJustDecodeBounds = true;
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, limits);
+                        if (limits.outWidth <= 0 || limits.outHeight <= 0) return;
+                        limits.inSampleSize = Math.max(1, (Math.max(limits.outWidth, limits.outHeight) + 511) / 512);
+                        limits.inJustDecodeBounds = false;
+                        cover = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, limits);
                     }
                 }
             } catch (Exception ignored) {}
@@ -154,9 +184,12 @@ public final class PlaybackNotification implements AutoCloseable {
         String title = current.optString("title");
         String artist = current.optString("artist");
         boolean playing = current.optBoolean("playing");
+        boolean buffering = current.optBoolean("buffering");
+        boolean canPause = playing || buffering;
         boolean next = current.optBoolean("next");
         long duration = Math.max(0, current.optLong("duration"));
         long position = Math.max(0, current.optLong("position"));
+        if (duration > 0) position = Math.min(position, duration);
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
@@ -166,23 +199,27 @@ public final class PlaybackNotification implements AutoCloseable {
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
             | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_STOP;
         if (next) actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
-        if (duration > 0) actions |= PlaybackState.ACTION_SEEK_TO;
+        if (current.optBoolean("seekable", duration > 0)) actions |= PlaybackState.ACTION_SEEK_TO;
+        int state = buffering ? PlaybackState.STATE_BUFFERING
+            : playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
         session.setPlaybackState(new PlaybackState.Builder().setActions(actions).setState(
-            playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, position, playing ? 1f : 0f).build());
+            state, position, state == PlaybackState.STATE_PLAYING ? 1f : 0f).build());
         session.setActive(true);
 
         Notification.Builder notification = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(activity, CHANNEL) : new Notification.Builder(activity);
         notification.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title).setContentText(artist)
             .setContentIntent(contentIntent).setDeleteIntent(intent("dismiss", 4))
-            .setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).setOngoing(playing)
+            .setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).setOngoing(canPause)
             .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Previous", intent("previous", 1)).build())
-            .addAction(new Notification.Action.Builder(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
-                    playing ? "Pause" : "Play", intent("toggle", 2)).build());
+            .addAction(new Notification.Action.Builder(canPause ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                    canPause ? "Pause" : "Play", canPause ? intent("pause", 2) : intent("play", 5)).build());
         if (next) notification.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Next", intent("next", 3)).build());
         if (artwork != null) notification.setLargeIcon(artwork);
         notification.setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken())
             .setShowActionsInCompactView(next ? new int[] {0, 1, 2} : new int[] {0, 1}));
+        // Android exempts media-session notifications from POST_NOTIFICATIONS.
+        //noinspection NotificationPermission
         notifications.notify(ID, notification.build());
     }
 

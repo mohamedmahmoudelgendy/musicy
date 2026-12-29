@@ -4,92 +4,47 @@ import { collectionHistoryItems, removeCollection } from './collection-history.j
 import { listeningCacheItems, removeListeningCache } from './listening-cache.js';
 import { loadLocalCatalog } from './local-catalog.js';
 import { el } from './ui-elements.js';
-
-const key = 'musicy-network-days-v1';
-const day = (date) => [date.getFullYear(), date.getMonth()+1, date.getDate()].join('-');
+import { artworkPolicy, decideRequest, networkMode, optionalNetworkEnabled, setArtworkPolicy, setNetworkMode, setOptionalNetworkEnabled } from './network-policy.js';
+import { bindNetworkUsage } from './network-usage.js';
+import { bindInterfacePreferences, translate } from './interface-preferences.js';
 
 export function bindPreferences(options) {
   const settings = document.querySelector('#settingsDialog');
-  const analysis = document.querySelector('#analysisDialog');
-  const clear = document.querySelector('#clearUsage');
+  bindInterfacePreferences(settings);
+  bindNetworkUsage();
   const quality = document.querySelector('#alphaQuality');
-  let session = 0;
-  let sessionDays = {};
-  let days = {};
-  let unsaved = false;
-
-  function read() {
-    try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return days; }
-  }
-  days = read();
-
-  function render() {
-    const now = new Date();
-    const today = Math.max(days[day(now)] || 0, sessionDays[day(now)] || 0);
-    let week = 0;
-    let month = 0;
-    for (let offset = 0; offset < 30; offset++) {
-      const date = new Date(now.getFullYear(),now.getMonth(),now.getDate()-offset);
-      const bytes = Math.max(days[day(date)] || 0, sessionDays[day(date)] || 0);
-      if (offset < 7) week += bytes;
-      month += bytes;
-    }
-    for (const [i,bytes] of [session,today,week,month].entries()) {
-      analysis.querySelectorAll('output')[i].textContent = (bytes/1_000_000).toFixed(2)+' MB';
-    }
-  }
-
-  function save() {
-    try {
-      localStorage.setItem(key, JSON.stringify(days));
-      unsaved = false;
-    } catch {
-      unsaved = true;
-    }
-  }
-  function update(change) {
-    const apply = () => {
-      if (!unsaved) days = read();
-      change();
-      save();
-      if (analysis.open) render();
-    };
-    if (navigator.locks) navigator.locks.request(key,apply).catch(() => {});
-    else apply();
-  }
-  window.addEventListener('storage', event => {
-    if (event.key !== key || unsaved) return;
-    days = read();
-    if (analysis.open) render();
-  });
-  if (globalThis.PerformanceObserver?.supportedEntryTypes.includes('resource')) {
-    const observer = new PerformanceObserver(list => {
-      let bytes = 0;
-      for (const entry of list.getEntries()) {
-        if (!/^https?:/.test(entry.name)) continue;
-        // A cache hit or an opaque response can expose zero wire bytes.
-        bytes += entry.transferSize;
-      }
-      if (!bytes) return;
-      const now = new Date();
-      const date = day(now);
-      update(() => {
-        session += bytes;
-        sessionDays[date] = (sessionDays[date] || 0) + bytes;
-        days[date] = (days[date] || 0) + bytes;
-        for (const date of Object.keys(days)) {
-          const [year,month,number] = date.split('-').map(Number);
-          if (new Date(year,month-1,number) < new Date(now.getFullYear(),now.getMonth(),now.getDate()-29)) delete days[date];
-        }
-      });
-    });
-    observer.observe({type:'resource',buffered:true});
-  }
-
   quality.value = localStorage.getItem('alpha-quality') || 'normal';
   quality.onchange = () => localStorage.setItem('alpha-quality',quality.value);
+  const modeSelect = settings.querySelector('#musicyNetworkMode');
+  const modeDescription = settings.querySelector('#musicyNetworkDescription');
+  const artwork = settings.querySelector('#musicyOnlineArtwork');
+  const artworkNote = settings.querySelector('#musicyArtworkDescription');
+  artwork.value = artworkPolicy();
+  const artworkDescriptions = { offline: 'Offline mode uses local artwork.', 'art-disabled': 'Online artwork is off.',
+    'art-saver': 'Data saver uses local artwork unless you choose On.',
+    'art-not-visible': 'Data saver loads online thumbnails when they enter view.',
+    online: 'Online cover art loads when needed.' };
+  function showArtwork() {
+    const { reason } = decideRequest({ kind: 'art' });
+    artworkNote.textContent = translate(artworkDescriptions[reason]);
+  }
+  artwork.onchange = () => { setArtworkPolicy(artwork.value); showArtwork(); };
+  const optionalOptions = { metadata: '#musicyHomeFeeds', update: '#musicyAutomaticUpdates' };
+  for (const [kind, selector] of Object.entries(optionalOptions)) {
+    const control = settings.querySelector(selector);
+    control.checked = optionalNetworkEnabled(kind);
+    control.onchange = () => setOptionalNetworkEnabled(kind, control.checked);
+  }
+  const descriptions = { normal: 'Online discovery is enabled. Library changes save track details only.', saver: 'Limits automatic online activity and cover art. Library changes never download audio.', offline: 'Uses the local library and catalog. Online search and update checks are disabled.' };
+  const showMode = () => {
+    modeSelect.value = networkMode();
+    modeDescription.textContent = translate(descriptions[networkMode()]);
+    showArtwork();
+  };
+  modeSelect.onchange = () => { setNetworkMode(modeSelect.value); showMode(); };
+  document.addEventListener('musicy-language', showMode);
+  showMode();
   const openSettings = document.querySelector('#openSettings');
-  const openAnalysis = document.querySelector('#openAnalysis');
   const cacheSettings = settings.querySelector('#cacheSettings');
   const cacheItems = settings.querySelector('#cacheItems');
   const cacheStatus = settings.querySelector('#cacheStatus');
@@ -174,9 +129,8 @@ export function bindPreferences(options) {
           if (!confirm('Remove the offline copy of ' + (entry.title || 'this track') + '?')) return false;
           await catalogStore.removeSavedAudio(entry.id);
         }),
-        section('Cached catalog data', directories.filter(entry => !entry.id.startsWith('device-')),
-          entry => ({ name: entry.directory.catalogArtist?.title || entry.directory.tracks[0]?.artist || entry.id,
-            subtitle: entry.directory.tracks.length + ' tracks', size: entry.cachedBytes ?? bytesOf(entry) }),
+        section('Cached catalog data', directories,
+          entry => ({ name: entry.title || entry.id, subtitle: entry.trackCount + ' tracks', size: entry.size }),
           async entry => {
             await catalogStore.removeDirectory(entry.id);
             (await loadLocalCatalog()).forgetCachedDirectories([entry.id]);
@@ -196,19 +150,10 @@ export function bindPreferences(options) {
   function maintainIfVisible() {
     if (document.hidden) return;
     if (settings.open && cacheSettings.open) renderCache();
-    else maintainCache().catch(() => {});
+    else catalogStore.maintainWhenDue().catch(() => {});
   }
-  setInterval(maintainIfVisible, 60_000);
+  setInterval(maintainIfVisible, 5 * 60_000);
   document.addEventListener('visibilitychange', maintainIfVisible);
-  openAnalysis.onclick = () => { render(); analysis.showModal(); };
   bindAndroidUpdates();
-  openSettings.disabled = openAnalysis.disabled = false;
-  clear.onclick = () => {
-    if (!confirm('Clear Musicy’s local network usage history, including this session?')) return;
-    update(() => {
-      session = 0;
-      sessionDays = {};
-      days = {};
-    });
-  };
+  openSettings.disabled = false;
 }

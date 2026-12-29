@@ -4,6 +4,7 @@ import { isLiked, state } from './app-state.js';
 import { albumatyArtworkUrl } from './catalog.js';
 import { appendArtwork, el, formatTime, updateRangeFill, visibleSourceLabel } from './ui-elements.js';
 import { icon } from './vendor-ui.js';
+import { allowArtwork } from './network-policy.js';
 
 export function showTrackLoading() {
   showPlaybackSource('Loading recording…');
@@ -55,14 +56,7 @@ export function updateDeckUI(item) {
   showPlaybackSource(item.sourceLabel && 'Catalog · '+item.sourceLabel);
   els.durationLabel.textContent = item.duration ? formatTime(item.duration) : '0:00';
 
-  const artworkUrl = item.artworkUrl || albumatyArtworkUrl(item.id);
-  if (artworkUrl) {
-    els.deckArt.style.backgroundImage = `url("${artworkUrl}")`;
-    els.deckEq.style.display = 'none';
-  } else {
-    els.deckArt.style.backgroundImage = '';
-    els.deckEq.style.display = 'flex';
-  }
+  updateDeckArtwork(item);
 
   updateDeckLikeButton();
 
@@ -77,6 +71,23 @@ export function updateDeckUI(item) {
       // Ignore MediaSession errors
     }
   }
+}
+
+export function updateDeckArtwork(item) {
+  const artworkUrl = item && (item.artworkUrl || albumatyArtworkUrl(item.id));
+  const allowed = allowArtwork(artworkUrl);
+  els.deckArt.style.backgroundImage = allowed ? `url("${artworkUrl}")` : '';
+  els.deckEq.style.display = allowed ? 'none' : 'flex';
+}
+
+export function showRestoredPosition(position, item) {
+  if (!item) return;
+  const duration = Number(item.duration) || 0;
+  const time = Math.max(0, Math.min(Number(position) || 0, duration || Number(position) || 0));
+  els.currentTimeLabel.textContent = formatTime(time);
+  els.seekSlider.max = String(duration || Math.max(100, time));
+  els.seekSlider.value = String(time);
+  updateRangeFill(els.seekSlider);
 }
 
 export function updateDeckLikeButton() {

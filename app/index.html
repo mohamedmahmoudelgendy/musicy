@@ -25,24 +25,26 @@
 <link rel="stylesheet" href="./alpha.css" /></head>
 <body>
   <div class="app-shell" data-view="home">
-    <a class="skip-link" href="#mainStage">Skip to content</a>
+    <a class="skip-link" href="#mainStage" data-message="Skip to content">Skip to content</a>
     <header class="app-header">
-      <button type="button" class="app-brand" id="brandHomeBtn" aria-label="Musicy Home">
+      <button type="button" class="app-brand" id="brandHomeBtn" aria-label="Musicy Home" data-label="Musicy Home">
         <img class="musicy-mark" src="./icons/icon.svg" width="38" height="38" alt="" />
         <span class="alpha-wordmark">Musicy</span>
       </button>
       <form id="searchForm" class="search-form global-search" role="search" autocomplete="off">
         <input type="search" name="q" id="searchInput" class="search-input" maxlength="120"
-          placeholder="Songs, artists, albums…" aria-label="Search Musicy" dir="auto" />
-        <button type="submit" class="btn btn-primary icon-action search-submit" id="searchSubmitBtn" data-icon="search" aria-label="Search" title="Search"></button>
+          placeholder="Songs, artists, albums…" aria-label="Search Musicy" data-placeholder="Songs, artists, albums…" data-label="Search Musicy" dir="auto" />
+        <button type="submit" class="btn btn-primary icon-action search-submit" id="searchSubmitBtn" data-icon="search" aria-label="Search" title="Search" data-label="Search" data-tooltip="Search"></button>
       </form>
       <div class="app-header-actions">
-        <button class="btn btn-secondary" type="button" id="openAnalysis" aria-label="Analysis" disabled><span class="header-action-icon" aria-hidden="true">▥</span><span class="header-action-label">Analysis</span></button>
-        <button class="btn btn-secondary" type="button" id="openSettings" aria-label="Settings" disabled><span class="header-action-icon" aria-hidden="true">⚙</span><span class="header-action-label">Settings</span></button>
+        <button class="btn btn-secondary" type="button" id="openAnalysis" aria-label="Analysis" data-label="Analysis" aria-describedby="networkBudgetNotice" disabled><span class="header-action-icon" aria-hidden="true">▥</span><span class="header-action-label" data-message="Analysis">Analysis</span></button>
+        <span id="networkBudgetNotice" class="visually-hidden" role="status"></span>
+        <button class="btn btn-secondary" type="button" id="openSettings" aria-label="Settings" data-label="Settings" disabled><span class="header-action-icon" aria-hidden="true">⚙</span><span class="header-action-label" data-message="Settings">Settings</span></button>
         <div class="header-desktop-actions"><wa-button class="icon-action" size="small" pill id="installPwaBtn" title="Install Musicy"><span data-icon="download"></span><span class="visually-hidden">Install Musicy</span></wa-button></div>
         <div class="header-compact-actions"><wa-button class="icon-action" size="small" pill id="mobileInstallBtn" title="Install Musicy"><span data-icon="download"></span><span class="visually-hidden">Install Musicy</span></wa-button></div>
       </div>
     </header>
+    <p role="status" id="musicyWebUpdateNotice" data-message="An app update is ready. Close all Musicy tabs and open it again to use the update." hidden>An app update is ready. Close all Musicy tabs and open it again to use the update.</p>
     <!-- Main 3-Pane Body -->
     <div class="app-body">
       <!-- Desktop Sidebar -->
@@ -50,28 +52,28 @@
         <nav class="nav-list" aria-label="Sections">
           <button type="button" class="nav-item active" data-nav="home" id="navHome" aria-current="page">
             <span class="nav-icon" data-icon="home"></span>
-            <span>Home</span>
+            <span data-message="Home">Home</span>
           </button>
           <button type="button" class="nav-item" data-nav="search" id="navSearch">
             <span class="nav-icon" data-icon="search"></span>
-            <span>Search</span>
+            <span data-message="Search">Search</span>
           </button>
           <button type="button" class="nav-item" data-nav="library" id="navLibrary">
             <span class="nav-icon" data-icon="library"></span>
-            <span>Your Library</span>
+            <span data-message="Your Library">Your Library</span>
           </button>
           <button type="button" class="nav-item" data-nav="liked" id="navLiked">
             <span class="nav-icon heart-tint" data-icon="heart"></span>
-            <span>Liked Songs</span>
+            <span data-message="Liked Songs">Liked Songs</span>
             <span class="count-pill" id="sidebarLikedCount">0</span>
           </button>
           <button type="button" class="nav-item nav-queue" data-nav="queue" id="navQueue">
-            <span class="nav-icon" data-icon="queue"></span><span>Queue</span>
+            <span class="nav-icon" data-icon="queue"></span><span data-message="Queue">Queue</span>
           </button>
         </nav>
 
         <div class="sidebar-playlists-head">
-          <span>Playlists</span>
+          <span data-message="Playlists">Playlists</span>
           <wa-button class="icon-action" size="small" pill id="sidebarNewPlaylistBtn" title="New playlist"><span data-icon="plus"></span><span class="visually-hidden">New playlist</span></wa-button>
         </div>
         <div class="sidebar-playlists" id="sidebarPlaylists"></div>
@@ -85,12 +87,12 @@
           <section class="mobile-home-shortcuts" aria-labelledby="mobileShortcutsHeading">
             <div class="home-intro">
               <div>
-                <h1 id="mobileShortcutsHeading">Find your sound</h1>
-                <button type="button" id="heroGoSearchBtn" class="btn btn-primary"><span data-icon="search"></span> Find music</button>
+                <h1 id="mobileShortcutsHeading" data-message="Find your sound">Find your sound</h1>
+                <button type="button" id="heroGoSearchBtn" class="btn btn-primary"><span data-icon="search"></span> <span data-message="Find music">Find music</span></button>
               </div>
               <div class="home-record" aria-hidden="true"></div>
             </div>
-            <h2 class="mobile-shortcuts-title">Jump back in</h2>
+            <h2 class="mobile-shortcuts-title" data-message="Jump back in">Jump back in</h2>
             <div id="mobileHomeTiles" class="mobile-home-tiles"></div>
           </section>
           <section id="alphaMixes" class="section-block"></section>
@@ -98,7 +100,7 @@
           <div class="section-block" id="recentSection" hidden>
             <div class="section-head">
               <div>
-                <h2>Recently Played</h2>
+                <h2 data-message="Recently Played">Recently Played</h2>
               </div>
             </div>
             <div class="card-grid" id="homeRecentGrid"></div>
@@ -106,17 +108,44 @@
 
         </section>
 
+        <!-- PERSONAL MIX VIEW -->
+        <section class="view-panel" id="viewMix" data-view-panel="mix">
+          <div class="chart-page-header">
+            <button type="button" id="mixBack" class="btn btn-secondary" data-message="Back to Home">Back to Home</button>
+            <h1 id="mixTitle" tabindex="-1">Your mix</h1>
+            <p id="mixStatus" role="status"></p>
+            <button type="button" id="mixPlay" class="btn btn-primary" data-message="Play mix">Play mix</button>
+          </div>
+          <div class="track-list" id="mixTracks"></div>
+        </section>
+
+        <!-- CHART VIEW -->
+        <section class="view-panel" id="viewChart" data-view-panel="chart">
+          <div class="chart-page-header">
+            <button type="button" id="chartBack" class="btn btn-secondary" data-message="Back to Home">Back to Home</button>
+            <div id="chartCover" class="alpha-chart-art" aria-hidden="true"><img alt="" /><span class="chart-cover-badge"></span></div>
+            <h1 id="chartTitle" tabindex="-1">Chart</h1>
+            <p id="chartSource"></p>
+            <div class="chart-status-bar">
+              <p id="chartStatus" role="status" aria-live="polite"></p>
+              <button type="button" id="chartRefresh" class="btn btn-secondary">Refresh</button>
+            </div>
+          </div>
+          <p class="chart-note">Provider metadata, in provider order.</p>
+          <ol id="chartRows" class="chart-metadata-list" aria-label="Chart tracks"></ol>
+        </section>
+
         <!-- SEARCH VIEW -->
         <section class="view-panel" id="viewSearch" data-view-panel="search">
           <div class="search-header" id="searchHeader">
             <div class="search-heading">
-              <h1>Search</h1>
+              <h1 data-message="Search">Search</h1>
               <span id="searchStatus" class="search-status" role="status"></span>
             </div>
           </div>
           <section id="mobileRecentSearches" class="mobile-search-history" hidden aria-label="Recent searches"></section>
           <section class="mobile-search-browse" aria-labelledby="browseGenresHeading">
-            <h2 id="browseGenresHeading">Browse by genre</h2>
+            <h2 id="browseGenresHeading" data-message="Browse by genre">Browse by genre</h2>
             <div class="mobile-genre-grid">
               <button type="button" data-genre="Indie">Indie</button>
               <button type="button" data-genre="Hip-hop">Hip-hop</button>
@@ -127,25 +156,26 @@
             </div>
           </section>
           <div class="track-list" id="searchResultsList"></div>
-          <button type="button" class="btn btn-secondary btn-sm search-more" id="searchMoreBtn" hidden><span data-icon="more"></span>Show more results</button>
+          <button type="button" class="btn btn-secondary btn-sm search-more" id="searchMoreBtn" hidden><span data-icon="more"></span><span data-message="Show more results">Show more results</span></button>
         </section>
 
         <!-- YOUR LIBRARY VIEW -->
         <section class="view-panel" id="viewLibrary" data-view-panel="library">
           <div class="section-head library-top">
-            <h1>Library</h1>
+            <h1 data-message="Library">Library</h1>
             <div class="library-top-actions">
               <button type="button" id="mobileLibrarySort" class="icon-btn" aria-label="Sort by name" aria-pressed="false">⇅</button>
               <wa-button class="icon-action" variant="brand" appearance="filled" size="small" pill id="libNewPlaylistBtn" title="New playlist"><span data-icon="plus"></span><span class="visually-hidden">New playlist</span></wa-button>
             </div>
           </div>
 
-          <div class="section-block library-import"><label class="btn btn-secondary">Import audio<input hidden id="alphaImport" type="file" accept="audio/*,.flac,.opus" multiple></label><span role="status" id="alphaNotice"></span><div id="alphaDevice"></div></div>
+
           <div class="pill-tabs" role="group" aria-label="Library views">
-            <button type="button" class="pill-tab active" data-libtab="playlists" id="libTabPlaylists" aria-pressed="true" aria-controls="libPanelPlaylists">Playlists</button>
-            <button type="button" class="pill-tab mobile-library-filter" data-libtab="albums" aria-pressed="false">Albums</button>
-            <button type="button" class="pill-tab mobile-library-filter" data-libtab="artists" aria-pressed="false">Artists</button>
-            <button type="button" class="pill-tab desktop-library-liked" data-libtab="liked" id="libTabLiked" aria-pressed="false" aria-controls="libPanelLiked">Liked Songs</button>
+            <button type="button" class="pill-tab active" data-libtab="playlists" id="libTabPlaylists" aria-pressed="true" aria-controls="libPanelPlaylists" data-message="Playlists">Playlists</button>
+            <button type="button" class="pill-tab" data-libtab="device" id="libTabDevice" aria-pressed="false" aria-controls="libPanelDevice" data-message="On Device">On Device</button>
+            <button type="button" class="pill-tab mobile-library-filter" data-libtab="albums" aria-pressed="false" data-message="Albums">Albums</button>
+            <button type="button" class="pill-tab mobile-library-filter" data-libtab="artists" aria-pressed="false" data-message="Artists">Artists</button>
+            <button type="button" class="pill-tab desktop-library-liked" data-libtab="liked" id="libTabLiked" aria-pressed="false" aria-controls="libPanelLiked" data-message="Favorites">Favorites</button>
           </div>
 
           <button type="button" id="mobileSavedTracks" class="mobile-library-row mobile-saved-tracks"></button>
@@ -154,10 +184,21 @@
             <div class="card-grid" id="libraryPlaylistsGrid"></div>
           </div>
 
+          <div id="libPanelDevice" class="lib-panel" hidden>
+            <div class="section-block library-import">
+              <div class="library-device-heading">
+                <div><h2 data-message="On Device">On Device</h2><p data-message="Imported audio files stored on this device.">Imported audio files stored on this device.</p></div>
+                <label class="btn btn-secondary library-import-button" tabindex="0"><span data-message="Import audio">Import audio</span><input hidden id="alphaImport" type="file" accept="audio/*,.flac,.opus" multiple></label>
+              </div>
+              <p role="status" id="alphaNotice"></p>
+              <div id="alphaDevice" class="track-list"></div>
+            </div>
+          </div>
+
           <div id="libPanelLiked" class="lib-panel" hidden>
             <div class="collection-banner">
               <div>
-                <h2>Liked Songs</h2>
+                <h2 data-message="Favorites">Favorites</h2>
                 <p id="libLikedSummary">0 liked songs</p>
               </div>
               <button type="button" class="btn btn-primary icon-action" id="playAllLikedLibBtn" data-icon="play" data-filled aria-label="Play liked songs" title="Play liked songs"></button>
@@ -173,7 +214,7 @@
             <div class="collection-art liked-art" data-icon="heart" data-filled></div>
             <div class="collection-copy">
               <span class="hero-kicker">Collection</span>
-              <h1>Liked Songs</h1>
+              <h1 data-message="Favorites">Favorites</h1>
               <p id="likedViewSummary">0 songs • Saved locally</p>
               <div class="hero-actions">
                 <button type="button" class="btn btn-primary icon-action" id="playAllLikedBtn" data-icon="play" data-filled aria-label="Play liked songs" title="Play liked songs"></button>
@@ -207,8 +248,8 @@
         <section class="view-panel" id="viewMobileQueue" data-view-panel="queue">
           <div class="section-head">
             <div>
-              <h1>Play Queue</h1>
-              <p class="section-sub">Saved locally across reloads</p>
+              <h1 data-message="Play Queue">Play Queue</h1>
+              <p class="section-sub" data-message="Saved locally across reloads">Saved locally across reloads</p>
             </div>
             <div class="queue-head-btns">
               <button type="button" class="icon-btn icon-action" id="mobileShuffleBtn" data-icon="shuffle" aria-label="Shuffle queue" title="Shuffle queue"></button>
@@ -222,7 +263,7 @@
       <!-- Desktop Right Queue Panel -->
       <aside class="queue-sidebar" id="queueSidebar" aria-label="Now playing and queue">
         <section class="now-playing" aria-labelledby="nowPlayingHeading">
-          <h2 id="nowPlayingHeading">Now playing</h2>
+          <h2 id="nowPlayingHeading" data-message="Now playing">Now playing</h2>
           <div class="now-playing-art" id="nowPlayingArt" aria-hidden="true"></div>
           <p class="now-playing-title" id="nowPlayingTitle" dir="auto">Nothing playing</p>
           <p class="now-playing-artist" id="nowPlayingArtist" dir="auto" hidden></p>
@@ -230,7 +271,7 @@
         </section>
         <div class="queue-sidebar-head">
           <div>
-            <h2>Queue <span class="queue-count" id="queueCountLabel">(0)</span></h2>
+            <h2><span data-message="Queue">Queue</span> <span class="queue-count" id="queueCountLabel">(0)</span></h2>
           </div>
           <div class="queue-head-btns">
             <button type="button" class="icon-btn icon-action" id="shuffleQueueBtn" data-icon="shuffle" aria-label="Shuffle queue" title="Shuffle queue"></button>
@@ -246,19 +287,33 @@
 
   <dialog class="modal-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
     <div class="modal-card">
-      <div class="modal-head"><h2 id="settingsTitle">Settings</h2><form method="dialog"><button class="btn btn-secondary" aria-label="Close settings">Close</button></form></div>
-        <label class="alpha-quality">Audio quality <select id="alphaQuality"><option value="low">Data saver</option><option value="normal">Balanced</option><option value="high">Highest available</option></select></label>
-      <p>Applies to the next track. Musicy plays the available format when a source offers only one.</p>
+      <div class="modal-head"><h2 id="settingsTitle" data-message="Settings">Settings</h2><form method="dialog"><button class="btn btn-secondary" aria-label="Close settings" data-message="Close" data-label="Close settings">Close</button></form></div>
+      <label class="alpha-quality"><span data-message="Theme">Theme</span> <select id="musicyTheme"><option value="dark" data-message="Dark">Dark</option><option value="light" data-message="Light">Light</option><option value="system" data-message="System">System</option></select></label>
+      <label class="alpha-quality"><span data-message="Language">Language</span> <select id="musicyLanguage"><option value="en" lang="en">English</option><option value="ar" lang="ar">العربية</option></select></label>
+      <label class="alpha-quality"><span data-message="Audio quality">Audio quality</span> <select id="alphaQuality"><option value="low" data-message="Data saver">Data saver</option><option value="normal" data-message="Balanced">Balanced</option><option value="high" data-message="Highest available">Highest available</option></select></label>
+      <p data-message="Applies to the next track. Musicy plays the available format when a source offers only one.">Applies to the next track. Musicy plays the available format when a source offers only one.</p>
+      <label class="alpha-quality"><span data-message="Network mode">Network mode</span> <select id="musicyNetworkMode"><option value="saver" data-message="Data saver (recommended)">Data saver (recommended)</option><option value="normal" data-message="Normal">Normal</option><option value="offline" data-message="Offline only">Offline only</option></select></label>
+      <p id="musicyNetworkDescription" role="status"></p>
+      <label class="alpha-quality"><span data-message="Online cover art">Online cover art</span>
+        <select id="musicyOnlineArtwork" aria-describedby="musicyArtworkDescription">
+          <option value="auto" data-message="Auto">Auto</option>
+          <option value="on" data-message="On">On</option>
+          <option value="off" data-message="Off">Off</option>
+        </select>
+      </label>
+      <p id="musicyArtworkDescription" class="modal-sub" role="status"></p>
+      <label><input type="checkbox" id="musicyHomeFeeds" /> <span data-message="Automatically refresh Home feeds">Automatically refresh Home feeds</span></label>
+      <label><input type="checkbox" id="musicyAutomaticUpdates" /> <span data-message="Automatically check for app updates">Automatically check for app updates</span></label>
       <section id="androidUpdates" class="cache-settings" aria-labelledby="androidUpdateTitle" hidden>
-        <h3 id="androidUpdateTitle">App updates</h3>
+        <h3 id="androidUpdateTitle" data-message="App updates">App updates</h3>
         <p id="androidInstalledVersion"></p>
         <p id="androidUpdateStatus" role="status"></p>
         <p id="androidUpdateInstallStatus" role="status" hidden></p>
-        <button id="androidUpdateCheck" type="button" class="btn btn-secondary">Check for updates</button>
-        <a id="androidUpdateDownload" class="btn btn-primary" hidden>Update</a>
+        <button id="androidUpdateCheck" type="button" class="btn btn-secondary" data-message="Check for updates">Check for updates</button>
+        <a id="androidUpdateDownload" class="btn btn-primary" data-message="Update" hidden>Update</a>
       </section>
       <details id="cacheSettings" class="cache-settings">
-        <summary>Cache &amp; history</summary>
+        <summary data-message="Cache &amp; history">Cache &amp; history</summary>
         <p>Keep up to 6 searches, 8 recently played tracks, 30 recently opened albums and 30 artists. Each history item expires after 30 days.</p>
         <p>Up to 80 catalog entries and 30 temporary audio files share a 150 MB limit. They expire after 7 days. Oldest items go first when space runs out. Session audio expires after 30 minutes.</p>
         <p>Sizes show audio data or the estimated size of history and catalog metadata. Session audio uses memory. Removing history does not remove playlists, likes or downloads.</p>
@@ -269,15 +324,35 @@
   </dialog>
   <dialog class="modal-dialog" id="analysisDialog" aria-labelledby="analysisTitle">
     <div class="modal-card">
-      <div class="modal-head"><h2 id="analysisTitle">Network usage</h2><form method="dialog"><button class="btn btn-secondary" aria-label="Close analysis">Close</button></form></div>
+      <div class="modal-head"><h2 id="analysisTitle" data-message="Network usage">Network usage</h2><form method="dialog"><button class="btn btn-secondary" aria-label="Close analysis" data-message="Close">Close</button></form></div>
       <dl class="usage-grid">
-        <div><dt>This session</dt><dd><output>0 MB</output></dd></div>
-        <div><dt>Today</dt><dd><output>0 MB</output></dd></div>
-        <div><dt>Last 7 days</dt><dd><output>0 MB</output></dd></div>
-        <div><dt>Last 30 days</dt><dd><output>0 MB</output></dd></div>
+        <div><dt data-message="This page session">This page session</dt><dd><output>—</output></dd></div>
+        <div><dt data-message="Today">Today</dt><dd><output>—</output></dd></div>
+        <div><dt data-message="Last 7 days">Last 7 days</dt><dd><output>—</output></dd></div>
+        <div><dt data-message="Last 30 days">Last 30 days</dt><dd><output>—</output></dd></div>
+        <div><dt data-message="This calendar month">This calendar month</dt><dd><output>—</output></dd></div>
       </dl>
-      <p>Estimated network transfers this browser can report. Some streams and cross-origin images may be missing. History stays on this device.</p>
-      <button class="btn btn-secondary" type="button" id="clearUsage">Clear usage history</button>
+      <p id="networkUsageSource" class="modal-sub"></p>
+      <p id="networkUsageDirection" class="modal-sub" hidden></p>
+      <details id="networkUsageAndroid" hidden>
+        <summary data-message="Android network history (this month)">Android network history (this month)</summary>
+        <dl>
+          <dt>Wi-Fi</dt><dd data-transport="wifi"></dd>
+          <dt data-message="Mobile data">Mobile data</dt><dd data-transport="mobile"></dd>
+          <dt>VPN</dt><dd data-transport="vpn"></dd>
+        </dl>
+        <p class="modal-sub" data-message="Android history can lag and is shown separately from the live total.">Android history can lag and is shown separately from the live total.</p>
+      </details>
+      <p class="modal-sub" data-message="Traffic-category totals are unavailable. Storage sizes are in Cache &amp; history.">Traffic-category totals are unavailable. Storage sizes are in Cache &amp; history.</p>
+      <form id="networkBudgetForm" class="network-budget-form">
+        <label class="alpha-quality"><span data-message="30-day usage alert (MB)">30-day usage alert (MB)</span>
+          <input id="networkBudgetMb" type="number" min="1" max="9007199254" step="1" inputmode="numeric" aria-describedby="networkBudgetHelp" />
+        </label>
+        <button type="submit" class="btn btn-secondary" data-message="Save alert">Save alert</button>
+      </form>
+      <p id="networkBudgetHelp" class="modal-sub" data-message="Leave blank to turn the alert off. Alerts use measured usage.">Leave blank to turn the alert off. Alerts use measured usage.</p>
+      <p id="networkBudgetStatus" class="modal-sub" role="status"></p>
+      <button class="btn btn-secondary" type="button" id="clearUsage" data-message="Clear usage history">Clear usage history</button>
     </div>
   </dialog>
 
@@ -285,14 +360,14 @@
   <dialog id="playlistPickerDialog" class="modal-dialog">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Add to Playlist</h3>
+        <h3 data-message="Add to Playlist">Add to Playlist</h3>
         <button type="button" class="icon-btn" id="closePlaylistPickerBtn" aria-label="Close" data-icon="close"></button>
       </div>
       <p class="modal-sub" id="pickerTrackLabel"></p>
       <div class="picker-list" id="pickerPlaylistList"></div>
       <form id="pickerNewPlaylistForm" class="picker-new-form" autocomplete="off">
         <input type="text" id="pickerNewNameInput" class="search-input" maxlength="120" placeholder="Or create a new playlist..." aria-label="New playlist name" />
-        <button type="submit" class="btn btn-primary btn-sm">Create &amp; Add</button>
+        <button type="submit" class="btn btn-primary btn-sm" data-message="Create &amp; Add">Create &amp; Add</button>
       </form>
     </div>
   </dialog>
@@ -301,12 +376,12 @@
   <dialog id="createPlaylistDialog" class="modal-dialog">
     <div class="modal-card">
       <div class="modal-head">
-        <h3 id="createPlaylistTitle">New Playlist</h3>
+        <h3 id="createPlaylistTitle" data-message="New Playlist">New Playlist</h3>
         <button type="button" class="icon-btn" id="closeCreatePlaylistBtn" aria-label="Close" data-icon="close"></button>
       </div>
       <form id="createPlaylistForm" class="picker-new-form" autocomplete="off">
-        <input type="text" id="createPlaylistNameInput" class="search-input" maxlength="120" placeholder="Playlist name..." aria-label="Playlist name" required />
-        <button type="submit" class="btn btn-primary btn-sm" id="createPlaylistSubmitBtn">Create</button>
+        <input type="text" id="createPlaylistNameInput" class="search-input" maxlength="120" placeholder="Playlist name..." aria-label="Playlist name" data-label="Playlist name" data-placeholder="Playlist name..." required />
+        <button type="submit" class="btn btn-primary btn-sm" id="createPlaylistSubmitBtn" data-message="Create">Create</button>
       </form>
     </div>
   </dialog>

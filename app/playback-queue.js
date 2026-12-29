@@ -15,6 +15,7 @@ export function makeQueueEntry(track) {
     format: track.format || '',
     sourceType: track.sourceType,
     sourceLabel: track.sourceLabel,
+    metadataSources: Array.isArray(track.metadataSources) ? [...track.metadataSources] : undefined,
     sourceUrl: track.sourceUrl || '',
     artworkUrl: track.artworkUrl || '',
     accent: track.accent || ''
@@ -25,4 +26,16 @@ export function trimQueueHistory(queue, index, repeatMode) {
   if (repeatMode === 'all' || index <= QUEUE_HISTORY_LIMIT) return index;
   queue.splice(0, index - QUEUE_HISTORY_LIMIT);
   return QUEUE_HISTORY_LIMIT;
+}
+
+export function restoreUpcomingOrder(upcoming, original) {
+  const order = new Map(original.map((uid, index) => [uid, index]));
+  return [...upcoming].sort((a, b) => (order.get(a.uid) ?? Infinity) - (order.get(b.uid) ?? Infinity));
+}
+
+export function insertPlayNextOrder(original, upcoming, entry) {
+  const remaining = new Set(upcoming.map(track => track.uid));
+  const index = original.findIndex(uid => remaining.has(uid));
+  if (index < 0) original.push(entry.uid);
+  else original.splice(index, 0, entry.uid);
 }

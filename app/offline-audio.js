@@ -37,6 +37,7 @@ export function chooseOfflineAudio(track) {
 }
 
 export async function saveOfflineAudio(track, file) {
+  if (track.sourceType === 'device') throw new Error('Import this file into your local library.');
   if (!file.size || file.size > maxBytes) throw new Error('Choose an audio file up to 60 MB.');
   const { parseBlob } = await import('./catalog-audio-tags.js');
   const { common, format } = await parseBlob(file, { skipCovers: true, duration: true });
@@ -68,6 +69,7 @@ export async function resolveRecording(track, signal) {
   }
   signal.throwIfAborted();
   if (stored) return stored;
+  if (track.sourceType === 'device') throw new DOMException('This local audio copy is unavailable.', 'NotAllowedError');
   return {sources: candidates(track, indexed, catalog?.artist(track.artistId), signal)};
 }
 
