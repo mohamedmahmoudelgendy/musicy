@@ -4,9 +4,12 @@ import { state } from './app-state.js';
 import { collectionThumbnail, playlistArtwork } from './collection-artwork.js';
 import { appendArtwork, el, iconButton, sourceBadge } from './ui-elements.js';
 import { icon } from './vendor-ui.js';
-import { translate as t } from './interface-preferences.js';
+import { setInterfaceMessage, translate as t } from './interface-preferences.js';
+import { paintCollectionPlayButton, paintPlaybackIndicators } from './playback-indicator.js';
 import { createListShuffleButton, refreshListShuffleButtons } from './player-controls.js';
-import { libraryTrackRows, moveLibraryTrack, playlistOccurrences, removeLibraryTracks } from './library-order.js';
+import { networkMode } from './network-policy.js';
+import { createOfflineSaveButton } from './track-views.js';
+import { libraryTrackRows, moveLibraryTrack, playlistOccurrences, playlistQueueEntries, removeLibraryTracks } from './library-order.js';
 
 function setLibraryTab(tab) {
   state.activeLibraryTab = tab;
@@ -89,7 +92,52 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
   deviceTools.wrapper.append(devicePlayAll, createListShuffleButton(player, () => deviceTools.rows(deviceTracks).map(({track}) => track)));
   els.playAllLikedBtn.after(createListShuffleButton(player, () => state.likedTracks));
   els.playAllLikedLibBtn.after(createListShuffleButton(player, () => state.likedTracks));
-  els.playPlaylistBtn.after(createListShuffleButton(player, () => currentPlaylist()?.tracks || []));
+  const saveLikedButtons = [els.playAllLikedBtn, els.playAllLikedLibBtn].map(button => {
+    const save = createOfflineSaveButton(() => state.likedTracks, 'Save favorites for offline');
+    button.parentElement.append(save);
+    return save;
+  });
+  const savePlaylist = createOfflineSaveButton(() => currentPlaylist()?.tracks || [], 'Save playlist for offline');
+  const playlistActions = document.getElementById('playlistActions');
+  const playlistCancel = document.getElementById('playlistCancel');
+  const playlistShuffle = createListShuffleButton(player, () => playlistQueueEntries(currentPlaylist()), {
+    isLoading: () => playlistLoading(player.snapshot)
+  });
+  els.playPlaylistBtn.after(playlistShuffle);
+  playlistActions.append(savePlaylist);
+
+  let playlistHasPlayableTracks = false;
+  let wasPlaylistLoading = false;
+  function playlistLoading(snapshot) {
+    return Boolean(snapshot.loading && snapshot.playlistOrigin?.id === state.activePlaylistId);
+  }
+  function syncPlaylistControls(snapshot = player.snapshot) {
+    const loading = playlistLoading(snapshot);
+    const playing = snapshot.playing && snapshot.playlistOrigin?.id === state.activePlaylistId;
+    paintCollectionPlayButton(els.playPlaylistBtn, playing, 'Play playlist', 'Pause playlist');
+    els.playPlaylistBtn.disabled = !playlistHasPlayableTracks || loading;
+    els.queuePlaylistBtn.disabled = !playlistHasPlayableTracks;
+    playlistCancel.hidden = !loading;
+    playlistActions.setAttribute('aria-busy', String(loading));
+    if (wasPlaylistLoading !== loading) {
+      wasPlaylistLoading = loading;
+      refreshListShuffleButtons();
+    }
+  }
+  document.addEventListener('musicy-network-policy', () => {
+    refreshListShuffleButtons();
+    if (state.activeView === 'liked') renderFavorites(els.likedSongsList, likedTools);
+    if (state.activeView === 'library') renderFavorites(els.libraryLikedList, libraryLikedTools);
+  });
+  document.addEventListener('musicy-playback-state', event => {
+    if (state.activeView === 'playlist') syncPlaylistControls(event.detail);
+  });
+  document.addEventListener('musicy-language', () => {
+    if (state.activeView === 'playlist') renderPlaylistTracks();
+  });
+  playlistCancel.onclick = () => {
+    if (playlistLoading(player.snapshot)) player.pausePlayback();
+  };
   const manageBar = el('div', 'playlist-manage-bar');
   const manage = libraryButton('Manage playlist', () => {
     editing = !editing;
@@ -150,11 +198,14 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
   }
 
   function renderFavorites(host, tools) {
+    for (const button of saveLikedButtons) button.disabled = !state.likedTracks.length;
     const rows = tools.rows(state.likedTracks);
     refreshListShuffleButtons();
     tools.status.textContent = rows.length + ' of ' + state.likedTracks.length + ' favorites';
     host.replaceChildren(...rows.map(({ track }, position) => buildTrackRow(track, {
-      playFromList: track.sourceType === 'device' ? () => player.queueTrackList(rows.map(item => item.track), { startIndex: position, localSelection: true }) : undefined
+      playFromList: track.sourceType === 'device' || networkMode() === 'offline'
+        ? () => player.queueTrackList(rows.map(item => item.track),
+          { startIndex: position, localSelection: networkMode() !== 'offline' }) : undefined
     })));
     if (!rows.length) host.append(el('div', 'empty-box', state.likedTracks.length ? 'No matching favorites.' :
       'Tap the heart icon to add favorites. Favorites are not necessarily stored audio files.'));
@@ -216,7 +267,10 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
     const rows = playlistTools.rows(pl.tracks);
     refreshListShuffleButtons();
     updateManageStatus(rows, pl);
-    els.playlistViewSummary.textContent = pl.tracks.length + ' song(s) · Saved locally';
+    setInterfaceMessage(els.playlistViewSummary, '{count} tracks', { count: pl.tracks.length });
+    savePlaylist.disabled = !pl.tracks.length;
+    playlistHasPlayableTracks = pl.tracks.some(track => track.playable !== false);
+    syncPlaylistControls();
     const list = els.playlistTracksList;
     list.replaceChildren();
     if (!rows.length) {
@@ -225,17 +279,26 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
       return;
     }
     for (const { track, index } of rows) {
+      const playlistOrigin = { id: pl.id, occurrenceId: track.occurrenceId };
       const row = buildTrackRow(track, {
-        playFromList: track.sourceType === 'device' ? () => {
+        playlistOrigin,
+        playFromList: () => {
+          if (track.sourceType !== 'device' && networkMode() !== 'offline') {
+            player.playTrackImmediately({ ...track, chartOrigin: undefined, playlistOrigin });
+            return;
+          }
           const actual = pl.tracks.findIndex(item => item.occurrenceId === track.occurrenceId);
-          if (actual >= 0) player.queueTrackList(pl.tracks, { startIndex: actual, localSelection: true });
-        } : undefined,
+          if (actual >= 0) player.queueTrackList(playlistQueueEntries(pl), { startIndex: actual, localSelection: networkMode() !== 'offline' });
+        },
         onRemoveFromContext: () => {
           const actual = pl.tracks.findIndex(item => item.occurrenceId === track.occurrenceId);
           if (actual < 0 || !confirm('Remove this track from the playlist? Local audio files will be kept.')) return;
           savePlaylistTracks(pl, pl.tracks.filter(item => item.occurrenceId !== track.occurrenceId));
         }
       });
+      const rank = el('span', 'collection-rank', String(index + 1));
+      rank.setAttribute('aria-hidden', 'true');
+      row.prepend(rank);
       if (!editing) {
         list.append(row);
         continue;
@@ -265,6 +328,7 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
       wrapper.append(row, controls);
       list.append(wrapper);
     }
+    paintPlaybackIndicators(player.snapshot);
   }
 
   renderDeviceTracks();

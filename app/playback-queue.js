@@ -14,9 +14,12 @@ export function makeQueueEntry(track) {
     album: track.album || '',
     duration: Number(track.duration) || 0,
     format: track.format || '',
+    variant: track.variant,
     sourceType: track.sourceType,
     chartOrigin: typeof track.chartOrigin?.id === 'string' && Number.isSafeInteger(track.chartOrigin.index)
       ? { id: track.chartOrigin.id, index: track.chartOrigin.index } : undefined,
+    playlistOrigin: typeof track.playlistOrigin?.id === 'string' && typeof track.playlistOrigin.occurrenceId === 'string'
+      ? { id: track.playlistOrigin.id, occurrenceId: track.playlistOrigin.occurrenceId } : undefined,
     sourceLabel: track.sourceLabel,
     metadataSources: Array.isArray(track.metadataSources) ? [...track.metadataSources] : undefined,
     sourceUrl: track.sourceUrl || '',
@@ -88,14 +91,31 @@ export function moveShuffleOccurrence(original, queue, uid, direction) {
   return order;
 }
 
+export function matchesPlaylistOccurrence(track, { id, occurrenceId }) {
+  return track?.playlistOrigin?.id === id && track.playlistOrigin.occurrenceId === occurrenceId;
+}
+
+export function toggleCollectionPlayback(player, origin, id, start) {
+  const snapshot = player.snapshot;
+  if (snapshot[origin]?.id === id) {
+    if (!snapshot.loading) player.togglePlayPause();
+  } else start();
+}
+
 export function sameTrackList(queue, tracks) {
   if (queue.length !== tracks.length) return false;
+  const key = track => JSON.stringify([track.id, track.chartOrigin?.id, track.chartOrigin?.index,
+    track.playlistOrigin?.id, track.playlistOrigin?.occurrenceId]);
   const counts = new Map();
-  for (const track of tracks) counts.set(track.id, (counts.get(track.id) || 0) + 1);
+  for (const track of tracks) {
+    const identity = key(track);
+    counts.set(identity, (counts.get(identity) || 0) + 1);
+  }
   for (const track of queue) {
-    const count = counts.get(track.id) || 0;
+    const identity = key(track);
+    const count = counts.get(identity) || 0;
     if (!count) return false;
-    counts.set(track.id, count - 1);
+    counts.set(identity, count - 1);
   }
   return true;
 }

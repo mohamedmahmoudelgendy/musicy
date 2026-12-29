@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Playback } from '../app/playback.js';
-import { makeQueueEntry } from '../app/playback-queue.js';
+import { makeQueueEntry, matchesPlaylistOccurrence, toggleCollectionPlayback } from '../app/playback-queue.js';
+import { playlistQueueEntries } from '../app/library-order.js';
 import { saveAppState, loadSavedAppState } from '../app/storage.js';
 
 const local = title => ({ id: 'device-' + title, sourceType: 'device', title, artist: 'Fixture', duration: 240 });
@@ -99,6 +100,49 @@ test('shuffle restore keeps saved order and active state when only one occurrenc
     assert.equal(restoredPlayer.state.queue[0].uid,savedUid);
   } finally { globalThis.localStorage=prev; }
   assert.deepEqual(loads,[]);
+});
+
+test('playlist transport preserves the selected duplicate, position and shuffle until another list starts', async () => {
+  const tracks = [local('a'), local('b'), local('a'), local('c'), local('d')];
+  const lists = ['first', 'second'].map(id => ({
+    id, tracks: playlistQueueEntries({ id, tracks })
+  }));
+  const { state, audio, player, loads } = fixture();
+  const play = ({ id, tracks }) =>
+    toggleCollectionPlayback(player, 'playlistOrigin', id, () => player.queueTrackList(tracks));
+
+  play(lists[0]);
+  play(lists[0]);
+  await wait();
+  assert.equal(loads.length, 1);
+  assert.equal(player.snapshot.playlistOrigin.id, 'first');
+  await player.loadAndPlayIndex(2);
+  assert.equal(matchesPlaylistOccurrence(player.snapshot, lists[0].tracks[2].playlistOrigin), true);
+  assert.equal(matchesPlaylistOccurrence(player.snapshot, lists[0].tracks[0].playlistOrigin), false);
+  player.shuffleQueue();
+  assert.equal(player.shuffleActive, true);
+  audio.currentTime = 31;
+  const uid = player.snapshot.uid;
+  const queue = state.queue;
+  const shuffleOrder = state.shuffleOrder;
+  play(lists[0]);
+  assert.equal(player.snapshot.playing, false);
+  play(lists[0]);
+  await wait();
+  assert.equal(player.snapshot.playing, true);
+  assert.equal(player.snapshot.position, 31);
+  assert.equal(player.snapshot.uid, uid);
+  assert.equal(state.queue, queue);
+  assert.deepEqual(state.shuffleOrder, shuffleOrder);
+  assert.equal(loads.length, 2);
+
+  play(lists[1]);
+  await wait();
+  assert.equal(player.snapshot.playlistOrigin.id, 'second');
+  assert.equal(player.snapshot.playing, true);
+  assert.notEqual(player.snapshot.uid, uid);
+  assert.equal(loads.length, 3);
+  player.clearQueue();
 });
 
 test('cannot enable shuffle with fewer than two upcoming occurrences',()=>{

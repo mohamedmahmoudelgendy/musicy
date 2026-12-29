@@ -1,3 +1,4 @@
+import { createPlaybackOutput } from './smooth-playback.js';
 import { mountPlayerShell } from './player-shell.js';
 import { mountIcons } from './vendor-ui.js';
 
@@ -49,13 +50,12 @@ export const els = {
   desktopQueueList: document.getElementById('desktopQueueList'),
   mobileQueueList: document.getElementById('mobileQueueList'),
   queueCountLabel: document.getElementById('queueCountLabel'),
-  mobQueueCount: document.getElementById('mobQueueCount'),
   shuffleQueueBtn: document.getElementById('shuffleQueueBtn'),
   clearQueueBtn: document.getElementById('clearQueueBtn'),
   mobileShuffleBtn: document.getElementById('mobileShuffleBtn'),
   mobileClearBtn: document.getElementById('mobileClearBtn'),
   toggleQueueBtn: document.getElementById('toggleQueueBtn'),
-  audioEl: document.getElementById('audioEl'),
+  audioEl: createPlaybackOutput(document.getElementById('audioEl')),
   playerTrack: document.querySelector('.player-track'),
   nowPlayingArt: document.getElementById('nowPlayingArt'),
   nowPlayingTitle: document.getElementById('nowPlayingTitle'),

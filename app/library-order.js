@@ -48,6 +48,12 @@ export function playlistOccurrences(tracks) {
   });
 }
 
+export function playlistQueueEntries(playlist) {
+  return playlist ? playlistOccurrences(playlist.tracks).map(({ chartOrigin, ...track }) => ({
+    ...track, playlistOrigin: { id: playlist.id, occurrenceId: track.occurrenceId }
+  })) : [];
+}
+
 export function nextPlaylistName(requested, playlists, ignoreId) {
   const existing = new Set(playlists.filter(list => list.id !== ignoreId).map(list => list.name.toLocaleLowerCase()));
   let name = requested, index = 2;

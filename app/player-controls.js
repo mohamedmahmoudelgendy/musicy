@@ -1,3 +1,4 @@
+import { showOfflineSave } from './offline-audio.js';
 import { els } from './app-dom.js';
 import { persist, state } from './app-state.js';
 import { saveResumePosition } from './storage.js';
@@ -8,6 +9,7 @@ import { mobilePlayerQuery } from './mobile-player.js';
 import { updatePlayPauseUI, updateRepeatUI } from './player-view.js';
 import { icon } from './vendor-ui.js';
 import { translate as t } from './interface-preferences.js';
+import { networkMode } from './network-policy.js';
 import { isCatalogTrack } from './catalog.js';
 
 // WeakMap avoids keeping buttons alive after a virtualized/search list rerenders.
@@ -16,14 +18,15 @@ const listShuffleButtons = new WeakMap();
 function updateListShuffleButton(button) {
   const entry = listShuffleButtons.get(button);
   if (!entry) return;
-  const { player, getTracks } = entry;
+  const { player, getTracks, isLoading } = entry;
   const active = player.shuffleActive;
   const tracks = getTracks() || [];
-  const local = tracks.filter(track => track?.sourceType === 'device' &&
-    isCatalogTrack(track) && track.playable !== false);
-  button.disabled = !active && local.length < 2;
+  const offline = networkMode() === 'offline';
+  const local = tracks.filter(track => (offline || track?.sourceType === 'device')
+    && isCatalogTrack(track) && track.playable !== false);
+  button.disabled = isLoading?.() || (!active && local.length < 2);
   button.setAttribute('aria-pressed', String(active));
-  const description = t(active ? 'Restore upcoming order' : 'Shuffle local tracks');
+  const description = t(active ? 'Restore upcoming order' : offline ? 'Shuffle tracks' : 'Shuffle local tracks');
   button.title = description;
   button.setAttribute('aria-label', description);
 }
@@ -32,15 +35,15 @@ export function refreshListShuffleButtons() {
   document.querySelectorAll('[data-list-shuffle]').forEach(updateListShuffleButton);
 }
 
-export function createListShuffleButton(player, getTracks) {
+export function createListShuffleButton(player, getTracks, { isLoading } = {}) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'icon-btn icon-action collection-tool';
   button.dataset.listShuffle = '';
   button.append(icon('shuffle'));
-  listShuffleButtons.set(button, { player, getTracks });
+  listShuffleButtons.set(button, { player, getTracks, isLoading });
   button.addEventListener('click', () => {
-    player.toggleListShuffle(getTracks());
+    if (!isLoading?.()) player.toggleListShuffle(getTracks());
     refreshListShuffleButtons();
   });
   updateListShuffleButton(button);
@@ -76,9 +79,21 @@ function bindFullscreen(button) {
 }
 
 export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
+  document.addEventListener('musicy-playback-preference', event => {
+    if (event.detail === 'smoothTransitions') player.cancelTransition();
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) player.cancelTransition(); });
+  const transitionNetworkChanged = () => player.transitionNetworkChanged();
+  document.addEventListener('musicy-network-policy', transitionNetworkChanged);
+  document.addEventListener('musicy-network-transport', transitionNetworkChanged);
+  window.addEventListener('offline', transitionNetworkChanged);
+  navigator.connection?.addEventListener?.('change', transitionNetworkChanged);
   let isSeeking = false;
   let lastSavedPos = 0;
-  window.addEventListener('pagehide', () => { if (els.audioEl.src) saveResumePosition(state.queue[state.currentIndex], els.audioEl.currentTime); });
+  window.addEventListener('pagehide', () => {
+    player.cancelTransition();
+    if (els.audioEl.src) saveResumePosition(state.queue[state.currentIndex], els.audioEl.currentTime);
+  });
 
   els.playPauseBtn.addEventListener('click', () => player.togglePlayPause());
   els.nextBtn.addEventListener('click', () => player.playNext(false));
@@ -105,6 +120,14 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
   updateShuffleControls();
   bindFullscreen(els.fullscreenBtn);
 
+  const saveOffline = document.getElementById('deckSaveOfflineBtn');
+  saveOffline.onclick = () => {
+    const track = state.queue[state.currentIndex];
+    if (track) void showOfflineSave([{ ...track }]);
+  };
+  document.addEventListener('musicy-playback-state', ({ detail }) => {
+    saveOffline.disabled = !detail.id;
+  });
   els.deckLikeBtn.addEventListener('click', () => {
     const cur = state.queue[state.currentIndex];
     if (cur) toggleLike(cur);
@@ -116,12 +139,14 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
 
   els.repeatBtn.addEventListener('click', () => {
     const order = ['off', 'all', 'one'];
+    player.cancelTransition();
     state.repeatMode = order[(order.indexOf(state.repeatMode) + 1) % order.length];
     updateRepeatUI(player);
     persist();
   });
 
   els.seekSlider.addEventListener('input', () => {
+    player.cancelTransition();
     isSeeking = true;
     updateRangeFill(els.seekSlider);
     els.currentTimeLabel.textContent = formatTime(Number(els.seekSlider.value));
@@ -139,14 +164,13 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
   els.volumeSlider.addEventListener('input', () => {
     state.volume = Number(els.volumeSlider.value);
     state.muted = state.volume === 0;
-    els.audioEl.volume = state.volume;
-    els.audioEl.muted = state.muted;
+    player.updatePlaybackVolume();
     updateVolumeUI();
     persist();
   });
   els.muteBtn.addEventListener('click', () => {
     state.muted = !state.muted;
-    els.audioEl.muted = state.muted;
+    player.updatePlaybackVolume();
     updateVolumeUI();
     persist();
   });

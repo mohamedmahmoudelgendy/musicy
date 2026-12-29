@@ -80,6 +80,11 @@ with sync_playwright() as p:
         tone.setparams((1, 2, 8000, 0, 'NONE', 'not compressed'))
         tone.writeframes(bytes(240000))
     silent=data.getvalue()
+    download_data = BytesIO()
+    with wave.open(download_data, 'wb') as recording:
+        recording.setparams((1, 2, 8000, 0, 'NONE', 'not compressed'))
+        recording.writeframes(bytes(8000 * 2 * direct['duration']))
+    downloadable = download_data.getvalue()
     page.on('pageerror',lambda error:errors.append(str(error)))
     def handle(route):
         url=urlsplit(route.request.url);requests.append(route.request.url)
@@ -97,6 +102,14 @@ with sync_playwright() as p:
                 route.fulfill(json={'songs': {'tracks': [row]}, 'artists': [], 'albums': []})
             elif url.path=='/api/albumaty/search':
                 route.fulfill(json={'tracks': []})
+            elif url.path=='/api/candidates' and parse_qs(url.query).get('purpose') == ['download']:
+                query = parse_qs(url.query)
+                matches = query.get('title') == [direct['title']] and query.get('artist') == [direct['artist']]
+                route.fulfill(json=[{**direct, 'label': 'Jamendo', 'downloadable': True,
+                    'downloadUrl': 'https://fixture.jamendo.com/fake.wav', 'downloadBytes': len(downloadable)}] if matches else [])
+            elif url.path=='/api/authorized-download':
+                assert parse_qs(url.query) == {'title': [direct['title']], 'artist': [direct['artist']], 'duration': [str(direct['duration'])], 'album': [direct['album']]}
+                route.fulfill(body=downloadable, content_type='audio/wav', headers={'Content-Length': str(len(downloadable))})
             elif url.path in ('/api/youtube-audio/'+direct['videoId'], '/api/youtube-audio/'+legacy_id):
                 span = re.fullmatch(r'bytes=(\d+)-(\d*)', route.request.headers.get('range', ''))
                 if not span:
@@ -126,6 +139,14 @@ with sync_playwright() as p:
     page.locator('button[data-chart-id="trending-now"]').click()
     rows=page.locator('#chartRows .chart-metadata-row')
     assert rows.count()==4
+    chart_back = page.locator('#chartBack')
+    assert chart_back.get_attribute('aria-label') == 'Back to Home' and chart_back.inner_text() == ''
+    assert chart_back.bounding_box()['width'] == 44 and chart_back.bounding_box()['height'] >= 44
+    assert page.locator('#mobNavQueue').inner_text().strip() == 'Queue'
+    assert page.locator('#queueCountLabel').text_content() == '(0)'
+    chart_back.click()
+    assert page.locator(':focus').get_attribute('data-chart-id') == 'trending-now'
+    page.locator('button[data-chart-id="trending-now"]').click()
     assert page.locator('#chartPlayAll').is_enabled()
     assert rows.nth(3).locator('.track-more-btn').is_visible()
     def queue():
@@ -144,6 +165,19 @@ with sync_playwright() as p:
     page.locator('#chartPlayAll').click()
     playing(0)
     assert queue() == titles
+    assert page.evaluate('fixture.files.length') == 1
+
+    chart_play = page.locator('#chartPlayAll')
+    assert chart_play.get_attribute('aria-label') == 'Pause chart'
+    first_uid = page.evaluate('fixture.snapshots.at(-1).uid')
+    chart_play.click()
+    page.wait_for_function("fixture.snapshots.at(-1)?.status === 'paused'")
+    assert chart_play.get_attribute('aria-label') == 'Play all'
+    assert page.locator('#playPauseBtn').get_attribute('aria-label') == 'Play'
+    page.locator('#playPauseBtn').click()
+    playing(0)
+    assert chart_play.get_attribute('aria-label') == 'Pause chart'
+    assert page.evaluate('fixture.snapshots.at(-1).uid') == first_uid
     assert page.evaluate('fixture.files.length') == 1
 
     rows.nth(2).locator('[data-chart-play]').click()
@@ -183,6 +217,7 @@ with sync_playwright() as p:
     page.evaluate('fixture.deferFile=true')
     rows.nth(1).locator('[data-chart-play]').click()
     page.wait_for_function("fixture.snapshots.at(-1)?.loading && typeof fixture.releaseFile === 'function'")
+    assert chart_play.is_disabled()
     page.locator('#chartCancel').click()
     page.evaluate('fixture.releaseFile()')
     page.wait_for_function("fixture.snapshots.at(-1)?.status === 'paused'")
@@ -208,6 +243,38 @@ with sync_playwright() as p:
     assert page.evaluate('async () => (await fixture.catalogStore.deviceLibrary()).tracks.length') == 2
     assert not dialogs
 
+    page.evaluate("""async () => {
+        const [alpha, beta] = (await fixture.catalogStore.deviceLibrary()).tracks;
+        fixture.persist(undefined, { playlists: [
+            {id: 'fixture-playlist', name: 'Fixture playlist', tracks: [alpha, beta, alpha]},
+            {id: 'fixture-second', name: 'Second fixture playlist', tracks: [alpha, beta]}
+        ] });
+    }""")
+    library_tab = page.locator('#mobNavLibrary')
+    library_tab.click()
+    page.locator('#mobileLibraryGroups .mobile-library-row').filter(has_text=re.compile(r'^Fixture playlist')).click()
+    playlist_play = page.locator('#playPlaylistBtn')
+    playlist_rows = page.locator('#playlistTracksList .track-row')
+    playlist_play.click()
+    page.wait_for_function("fixture.snapshots.at(-1)?.playing && fixture.snapshots.at(-1)?.playlistOrigin?.id === 'fixture-playlist'")
+    assert playlist_play.get_attribute('aria-label') == 'Pause playlist'
+    assert playlist_rows.nth(0).get_attribute('aria-current') == 'true'
+    assert playlist_rows.nth(2).get_attribute('aria-current') is None
+    playlist_play.click()
+    page.wait_for_function("fixture.snapshots.at(-1)?.status === 'paused'")
+    assert playlist_play.get_attribute('aria-label') == 'Play playlist'
+    assert page.locator('#playPauseBtn').get_attribute('aria-label') == 'Play'
+    page.locator('#playPauseBtn').click()
+    page.wait_for_function("fixture.snapshots.at(-1)?.playing")
+    assert playlist_play.get_attribute('aria-label') == 'Pause playlist'
+    library_tab.click()
+    page.locator('#mobileLibraryGroups .mobile-library-row').filter(has_text='Second fixture playlist').click()
+    assert playlist_play.get_attribute('aria-label') == 'Play playlist'
+    assert playlist_rows.nth(0).get_attribute('aria-current') is None
+    playlist_play.click()
+    page.wait_for_function("fixture.snapshots.at(-1)?.playing && fixture.snapshots.at(-1)?.playlistOrigin?.id === 'fixture-second'")
+    assert playlist_play.get_attribute('aria-label') == 'Pause playlist'
+
     page.locator('#mobNavSearch').click()
     search=page.locator('#searchInput')
     history="JSON.parse(localStorage.getItem('musicy-recent-searches') || '[]')"
@@ -222,9 +289,41 @@ with sync_playwright() as p:
     page.locator('#cacheSettings summary').click()
     page.get_by_role('button',name='Remove بحث تجريبي',exact=False).click()
     page.wait_for_function(history+'.length === 0')
+    page.locator('#musicyLanguage').select_option('ar')
+    page.get_by_role('button',name='أغلق الإعدادات').click()
+    page.locator('button[data-chart-id="trending-now"]').click()
+    assert chart_back.get_attribute('aria-label') == 'العودة إلى الرئيسية'
+    assert chart_back.locator('.ui-icon').evaluate('(icon) => getComputedStyle(icon).transform') == 'matrix(-1, 0, 0, 1, 0, 0)'
+    chart_back.click()
+    assert page.locator(':focus').get_attribute('data-chart-id') == 'trending-now'
+    assert page.locator('#mobNavQueue').inner_text().strip() == 'قائمة الانتظار'
+    page.locator('#openSettings').click()
+    page.locator('#musicyLanguage').select_option('en')
     page.get_by_role('button',name='Close settings').click()
     page.locator('#mobNavSearch').click()
     assert page.locator('#mobileRecentSearches .mobile-history-row').count()==0
+
+    page.locator('#mobNavHome').click()
+    page.locator('#openSettings').click()
+    assert not page.locator('#musicySmartOffline').is_checked()
+    assert not page.locator('#musicySmoothTransitions').is_checked()
+    page.locator('#musicySmoothTransitions').check()
+    assert not page.locator('#musicySmartOffline').is_checked()
+    page.get_by_role('button', name='Close settings').click()
+    page.locator('#mobNavHome').click()
+    page.locator('button[data-chart-id="trending-now"]').click()
+    page.locator('#chartPlayAll').click()
+    playing(0)
+    page.evaluate('fixture.audio.currentTime = 7')
+    page.wait_for_function("fixture.snapshots.at(-1)?.playing && fixture.snapshots.at(-1)?.chartOrigin?.index === 1", timeout=10000)
+    assert page.evaluate('fixture.audio.currentTime > 4')
+    assert page.evaluate("fixture.audio.src.startsWith('blob:')")
+    page.locator('#mobilePlayerOpenBtn').click()
+    page.locator('#deckSaveOfflineBtn').click()
+    saved_dialog = page.get_by_role('dialog', name='Save for offline')
+    saved_dialog.get_by_text('Saved on this device.').wait_for()
+    saved_dialog.get_by_role('button', name='Close').click()
+    page.locator('#mobilePlayerCloseBtn').click()
 
     assert not errors, errors
     assert all(urlsplit(url).netloc=='localhost' and not urlsplit(url).path.startswith('/api/') for url in requests),requests
@@ -332,7 +431,65 @@ with sync_playwright() as p:
     assert page.locator('#clearQueueBtn').is_disabled()
     assert page.evaluate('fixture.state.queue.length === 0 && fixture.audio.paused && !fixture.audio.src')
 
+    page.locator('#chartRows [data-chart-play]').first.click()
+    playing(0)
+    page.locator('#deckSaveOfflineBtn').click()
+    save = page.get_by_role('dialog', name='Save for offline')
+    save.wait_for()
+    assert not any('/api/authorized-download?' in url for url in requests)
+    confirmations = []
+    def accept_limited_connection(dialog):
+        confirmations.append(dialog.type)
+        dialog.accept()
+    page.once('dialog', accept_limited_connection)
+    save.get_by_role('button', name='Start saving').click()
+    assert confirmations == ['confirm']
+    save.get_by_text('Saved 1 of 1 recordings · 0 unavailable · 0 failed').wait_for()
+    assert sum('/api/authorized-download?' in url for url in requests) == 1
+    save.get_by_role('button', name='Close').click()
+    assert page.evaluate('async () => (await fixture.catalogStore.savedAudio()).length') == 1
+    page.reload()
+    page.wait_for_function('window.fixture !== undefined')
+    page.locator('button[data-chart-id="trending-now"]').click()
+    start = len(requests)
+    page.locator('#chartRows [data-chart-play]').first.click()
+    playing(0)
+    assert page.evaluate('fixture.audio.src.startsWith("blob:")')
+    assert not any('/api/youtube-audio/' in url or '/api/global/search?' in url for url in requests[start:])
+
     assert not errors, errors
     assert all(urlsplit(url).netloc=='localhost' for url in requests),requests
     print('PASS real app: mocked Trending and Search playback, legacy lookup, cold and warm reopen, and queue clearing while loading, playing and paused.')
+    context.close()
+
+    context=browser.new_context(viewport={'width':390,'height':750},is_mobile=True,has_touch=True,service_workers='block')
+    context.add_init_script("localStorage.setItem('musicy-network-mode-v1','normal');")
+    context.route('**/*',handle)
+    page=context.new_page()
+    page.clock.install()
+    requests.clear()
+    with page.expect_request(lambda request: urlsplit(request.url).path == '/api/global/explore'):
+        page.goto('http://localhost/?online')
+    page.locator('button[data-chart-id="trending-now"]').wait_for()
+    def backend_requests():
+        return [urlsplit(url).path for url in requests if urlsplit(url).path.startswith('/api/')]
+    assert backend_requests() == ['/api/global/explore'], backend_requests()
+    page.clock.run_for(120000)
+    assert backend_requests() == ['/api/global/explore'], backend_requests()
+    page.locator('#openAnalysis').click()
+    analysis = page.get_by_role('dialog', name='Network usage')
+    analysis.wait_for()
+    page.wait_for_timeout(250)
+    assert backend_requests() == ['/api/global/explore', '/api/local-network-usage']
+    page.clock.run_for(120000)
+    assert backend_requests() == ['/api/global/explore', '/api/local-network-usage']
+    analysis.locator('#refreshUsage').click()
+    page.wait_for_timeout(250)
+    assert backend_requests() == ['/api/global/explore', '/api/local-network-usage', '/api/local-network-usage']
+    analysis.get_by_role('button', name='Close analysis').click()
+    page.locator('#mobNavSearch').click()
+    count = len(backend_requests())
+    page.clock.run_for(120000)
+    assert len(backend_requests()) == count
+    print('PASS Chromium idle fixture: one Home load, one sample on opening Analysis, one manual refresh, and no timed requests over three two-minute windows.')
     browser.close()

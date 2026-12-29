@@ -59,3 +59,15 @@ export function verifyRecordingDetails(expected, details, artist) {
   if (expectedCredits.length && !overlap(expectedCredits, credits(details))) return false;
   return true;
 }
+
+export function recordingFileKey(track) {
+  return track.recordingId || (/^yt-[A-Za-z0-9_-]{11}$/.test(track.id)
+    ? 'recording:yt:' + track.id.slice(3) : 'recording:' + track.id);
+}
+
+export function recordingFileMatchKey(track) {
+  const title = recordingMatchKey(track.title || '');
+  const artist = recordingMatchKey(track.artist || '');
+  return title && artist && artist !== 'unknown artist'
+    ? JSON.stringify([title, artist, recordingVersion(track)]) : undefined;
+}

@@ -78,3 +78,42 @@ test('web waits for the matching native release and times out when it cannot saf
   transport.MusicyLocalPlayback.stopForWeb = () => 1;
   await releaseNativePlayback(transport, 10);
 });
+
+
+test('a reopened playlist or chart checks permanent files before catalog or network', async () => {
+  const { selectPlaybackSource } = await import('../app/playback-source.js');
+  const { chartQueueEntries } = await import('../app/chart-actions.js');
+  const [entry] = chartQueueEntries({ id: 'test', tracks: [{ id: 'yt-Fixture0001', title:'Fixture', artist:'Test' }] });
+  const saved = { blob: new Blob(['silent fixture']), variant: '', local: true };
+  const calls = [];
+  const dependencies = {
+    mode: 'normal',
+    readSaved: async id => { calls.push(id); return saved; },
+    readCatalog: async () => assert.fail('A saved recording must not look up the catalog'),
+    readLibrary: async () => assert.fail('A saved recording must not scan imports'),
+    candidates: () => assert.fail('A saved recording must not search online')
+  };
+  for (const track of [entry, { ...entry, recordingId: undefined, chartOrigin: undefined }]) {
+    assert.equal(await selectPlaybackSource(track, new AbortController().signal, dependencies), saved);
+  }
+  assert.deepEqual(calls, ['recording:yt:Fixture0001', 'recording:yt:Fixture0001']);
+});
+
+test('a legacy chart row can use a unique permanent match but refuses wrong editions', { concurrency: false }, async () => {
+  const { selectPlaybackSource } = await import('../app/playback-source.js');
+  const { chartQueueEntries } = await import('../app/chart-actions.js');
+  const [entry] = chartQueueEntries({ id: 'test', tracks: [{ title:'Fixture', artist:'Test', duration: 180 }] });
+  const signal = new AbortController().signal;
+  const saved = { blob: new Blob(['silent fixture']), duration: 179, variant: '', local: true };
+  let matches = [saved, {...saved, duration: 210}];
+  const dependencies = {
+    mode: 'offline', readSaved: async () => undefined,
+    matchingSavedFiles: async key => { assert.equal(key, '["fixture","test",""]'); return matches; },
+    readLibrary: async () => ({ tracks: [] }),
+    readCatalog: async () => assert.fail('The offline catalog must not be fetched'),
+    candidates: () => assert.fail('An offline chart must not search online')
+  };
+  assert.equal(await selectPlaybackSource(entry, signal, dependencies), saved);
+  matches = [saved, {...saved, duration: 181}];
+  await assert.rejects(selectPlaybackSource(entry, signal, dependencies), { name: 'OfflineRecordingError' });
+});

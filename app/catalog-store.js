@@ -1,3 +1,5 @@
+import { isSmartAudio, SMART_AGE, SMART_CACHE_BYTES } from './smart-cache.js';
+
 let opening;
 const CACHE_AGE = 7 * 24 * 60 * 60 * 1000;
 const CACHE_BYTES = 150 * 1024 * 1024;
@@ -16,7 +18,7 @@ const policies = {
 function database() {
   if (!opening) {
     opening = new Promise((resolve, reject) => {
-      const request = indexedDB.open('aymmora-identity-catalog', 3);
+      const request = indexedDB.open('aymmora-identity-catalog', 4);
       request.onupgradeneeded = event => {
         if (event.oldVersion < 1) {
           request.result.createObjectStore('directories', { keyPath: 'id' });
@@ -24,6 +26,7 @@ function database() {
         }
         if (event.oldVersion < 2) request.result.createObjectStore('temporaryAudio', { keyPath: 'id' });
         if (event.oldVersion < 3) request.result.createObjectStore('deletedDeviceTracks');
+        if (event.oldVersion < 4) request.transaction.objectStore('files').createIndex('recordingMatch', 'matchKey');
       };
       request.onsuccess = () => {
         request.result.onversionchange = () => {
@@ -47,13 +50,22 @@ async function read(store, operation) {
   });
 }
 
-async function mutate(name, operation) {
+async function mutate(name, operation, signal) {
   const db = await database();
+  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(name, 'readwrite');
+    const abort = () => transaction.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    transaction.onabort = () => {
+      signal?.removeEventListener('abort', abort);
+      reject(signal?.reason || transaction.error);
+    };
+    transaction.oncomplete = () => {
+      signal?.removeEventListener('abort', abort);
+      resolve(result);
+    };
     const result = operation(transaction.objectStore(name));
-    transaction.oncomplete = () => resolve(result);
-    transaction.onabort = () => reject(transaction.error);
   });
 }
 
@@ -94,10 +106,57 @@ export function cachePlan(rows, now) {
   return { kept: [...protectedRows, ...kept], removed };
 }
 
-async function maintain(value, { evictBytes = 0 } = {}) {
+export function smartCachePlan(rows, value, now) {
+  const removed = [];
+  const retained = [];
+  const smart = [];
+  let bytes = policies.temporaryAudio.size(value.entry);
+  let smartBytes = bytes;
+  let audioCount = 1;
+  if (!isSmartAudio(value.entry, now)) return { kept: rows, removed };
+  for (const row of rows) {
+    const policy = policies[row.store];
+    if (policy.protected(row.entry)) {
+      retained.push(row);
+      continue;
+    }
+    const smartEntry = row.entry.provenance === 'smart-provider-download';
+    if (!isFresh(row.entry, policy, now) || (smartEntry && !isSmartAudio(row.entry, now))) {
+      removed.push(row);
+      continue;
+    }
+    if (row.store === value.store && row.entry.id === value.entry.id) {
+      if (!smartEntry) return { kept: rows, removed: [] };
+      continue;
+    }
+    const size = policy.size(row.entry);
+    bytes += size;
+    if (row.store === 'temporaryAudio') audioCount++;
+    if (smartEntry) {
+      smartBytes += size;
+      smart.push({ ...row, size });
+    } else retained.push(row);
+  }
+  smart.sort((a, b) => (a.entry.lastUsed || a.entry.cachedAt) - (b.entry.lastUsed || b.entry.cachedAt));
+  while (bytes > CACHE_BYTES || smartBytes > SMART_CACHE_BYTES || audioCount > policies.temporaryAudio.limit) {
+    const oldest = smart.shift();
+    if (!oldest) return { kept: rows, removed: [] };
+    removed.push(oldest);
+    audioCount--;
+    bytes -= oldest.size;
+    smartBytes -= oldest.size;
+  }
+  return { kept: [...retained, ...smart, { ...value, pending: true }], removed };
+}
+
+async function maintain(value, { evictBytes = 0, signal, smart = false } = {}) {
   const db = await database();
+  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction(cacheStores, 'readwrite');
+    const transaction = db.transaction(smart ? [...cacheStores, 'files'] : cacheStores, 'readwrite');
+    const abort = () => transaction.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    let permanent;
     const rows = [];
     let result;
     let readCount = 0;
@@ -108,11 +167,14 @@ async function maintain(value, { evictBytes = 0 } = {}) {
       ['directories', IDBKeyRange.lowerBound('device.')],
       ['temporaryAudio', undefined]
     ];
+    if (smart) queries.push(['files', value.entry.id]);
     for (const [name, range] of queries) {
-      const request = transaction.objectStore(name).getAll(range);
+      const store = transaction.objectStore(name);
+      const request = name === 'files' ? store.getKey(range) : store.getAll(range);
       request.onerror = () => { failure = request.error; };
       request.onsuccess = () => {
-        rows.push(...request.result.map(entry => ({ store: name, entry })));
+        if (name === 'files') permanent = request.result !== undefined;
+        else rows.push(...request.result.map(entry => ({ store: name, entry })));
         if (++readCount !== queries.length) return;
 
         let next = rows;
@@ -123,7 +185,10 @@ async function maintain(value, { evictBytes = 0 } = {}) {
             next.push({ ...value, pending: true });
           }
         }
-        result = cachePlan(next, Date.now());
+        const now = Date.now();
+        result = smart
+          ? permanent ? { kept: rows, removed: [] } : smartCachePlan(rows, value, now)
+          : cachePlan(next, now);
         if (evictBytes) {
           let reclaimed = 0;
           let index = result.kept.length - 1;
@@ -146,6 +211,7 @@ async function maintain(value, { evictBytes = 0 } = {}) {
       };
     }
     transaction.oncomplete = () => {
+      signal?.removeEventListener('abort', abort);
       const ids = result.removed.filter(row => row.store === 'directories' && !row.pending).map(row => row.entry.id);
       if (ids.length) document.dispatchEvent(new CustomEvent('musicy-catalog-evicted', { detail: ids }));
       const now = Date.now();
@@ -153,7 +219,10 @@ async function maintain(value, { evictBytes = 0 } = {}) {
         ? Math.min(deadline, row.time + CACHE_AGE) : deadline, now + cacheSweepInterval);
       resolve(result);
     };
-    transaction.onabort = () => reject(failure || transaction.error);
+    transaction.onabort = () => {
+      signal?.removeEventListener('abort', abort);
+      reject(signal?.reason || failure || transaction.error);
+    };
   });
 }
 
@@ -334,7 +403,7 @@ export const catalogStore = {
       size: policies.directories.size(entry)
     }));
     const audio = cacheEntries(result, 'temporaryAudio').map(entry => ({
-      id: entry.id, title: entry.title, artist: entry.artist, size: policies.temporaryAudio.size(entry)
+      id: entry.id, title: entry.title, artist: entry.artist, size: policies.temporaryAudio.size(entry), smart: isSmartAudio(entry)
     }));
     return { directories, audio };
   },
@@ -351,18 +420,75 @@ export const catalogStore = {
     return cacheEntries(result, 'directories').some(entry => entry.id === id);
   },
   removeDirectory: id => id.startsWith('device-') ? Promise.resolve() : mutate('directories', store => store.delete(id)),
-  cacheFile: (id, entry) => writeCache('temporaryAudio', {
-    ...entry, id, temporary: true, cachedAt: Date.now(), size: entry.blob?.size ?? 0
-  }),
+  async cacheFile(id, entry, { smart = false, signal } = {}) {
+    const cachedAt = Date.now();
+    const row = { ...entry, id, temporary: true, cachedAt, size: entry.blob?.size ?? 0 };
+    if (!smart) return writeCache('temporaryAudio', row);
+    row.expiresAt = cachedAt + SMART_AGE;
+    const result = await maintain({ store: 'temporaryAudio', entry: row }, { smart, signal });
+    return result.kept.some(entry => entry.pending);
+  },
+  async touchSmartAudio(id) {
+    const db = await database();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction('temporaryAudio', 'readwrite');
+      const store = transaction.objectStore('temporaryAudio');
+      const request = store.get(id);
+      request.onsuccess = () => {
+        if (isSmartAudio(request.result)) store.put({ ...request.result, lastUsed: Date.now() });
+      };
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error);
+    });
+  },
+  async promoteSmartAudio(id, signal) {
+    const db = await database();
+    signal?.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(['temporaryAudio', 'files'], 'readwrite');
+      const abort = () => transaction.abort();
+      const temporary = transaction.objectStore('temporaryAudio');
+      const files = transaction.objectStore('files');
+      let saved = false;
+      signal?.addEventListener('abort', abort, { once: true });
+      const request = temporary.get(id);
+      request.onsuccess = () => {
+        const entry = request.result;
+        if (!isSmartAudio(entry)) return;
+        const existing = files.getKey(id);
+        existing.onsuccess = () => {
+          if (existing.result === undefined) {
+            const { id, temporary: transient, cachedAt, expiresAt, size, lastUsed, ...recording } = entry;
+            files.add({ ...recording, provenance: 'provider-download' }, id);
+          }
+          temporary.delete(id);
+          saved = true;
+        };
+      };
+      transaction.oncomplete = () => {
+        signal?.removeEventListener('abort', abort);
+        resolve(saved);
+      };
+      transaction.onabort = () => {
+        signal?.removeEventListener('abort', abort);
+        reject(signal?.reason || transaction.error);
+      };
+    });
+  },
+  clearTemporaryAudio: () => mutate('temporaryAudio', store => store.clear()),
   removeTemporaryAudio: id => mutate('temporaryAudio', store => store.delete(id)),
   savedAudio,
   removeSavedAudio: id => String(id).startsWith('recording:device-')
     ? Promise.resolve() : mutate('files', store => store.delete(id)),
+  savedFile: id => read('files', store => store.get(id)),
+  matchingSavedFiles: key => key
+    ? read('files', store => store.index('recordingMatch').getAll(key)) : Promise.resolve([]),
+  temporaryFile: id => read('temporaryAudio', store => store.get(id)),
   async file(id) {
-    const saved = await read('files', store => store.get(id));
+    const saved = await this.savedFile(id);
     if (saved) return saved;
     const cached = await read('temporaryAudio', store => store.get(id));
     if (cached && isFresh(cached, policies.temporaryAudio, Date.now())) return cached;
   },
-  saveFile: (id, entry) => mutate('files', store => store.put(entry, id))
+  saveFile: (id, entry, signal) => mutate('files', store => store.put(entry, id), signal)
 };

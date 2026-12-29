@@ -5,6 +5,7 @@ import os
 import time
 import threading
 from datetime import date, timedelta
+from urllib.parse import urlsplit
 import requests
 import network_usage
 
@@ -42,6 +43,48 @@ def identity(resource):
                 youtube=next((url.split('/channel/')[1].strip('/') for url in links if 'youtube.com/channel/' in url), None))
 
 
+def jamendo_download_url(track):
+    url = track.get('audiodownload')
+    if track.get('audiodownload_allowed') is not True or not isinstance(url, str):
+        return None
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname or ''
+        if (parsed.scheme == 'https' and (host == 'jamendo.com' or host.endswith('.jamendo.com'))
+                and not parsed.username and not parsed.password and parsed.port in (None, 443)
+                and parsed.path and not parsed.fragment and url != track.get('audio')):
+            return url
+    except ValueError:
+        pass
+    return None
+
+
+SMART_DOWNLOAD_LICENSE = 'https://creativecommons.org/publicdomain/zero/1.0/'
+
+
+def jamendo_candidates(title, artist):
+    if not os.getenv('JAMENDO_CLIENT_ID'):
+        return []
+    response = network_usage.get('metadata', 'https://api.jamendo.com/v3.0/tracks/',
+        params={'client_id': os.environ['JAMENDO_CLIENT_ID'], 'artist_name': artist,
+                'namesearch': title, 'limit': 10, 'format': 'json'}, timeout=5)
+    response.raise_for_status()
+    rows = []
+    for track in response.json()['results']:
+        download_url = jamendo_download_url(track)
+        size = track.get('audiodownload_size')
+        provider_id = str(track.get('id', ''))
+        license_url = track.get('license_ccurl')
+        permission = SMART_DOWNLOAD_LICENSE if license_url in (
+            SMART_DOWNLOAD_LICENSE, SMART_DOWNLOAD_LICENSE.replace('https:', 'http:', 1)) else None
+        rows.append(dict(title=track['name'], artist=track['artist_name'], label='Jamendo',
+            album=track.get('album_name'), duration=track.get('duration'), url=track.get('audio'),
+            downloadable=bool(download_url), downloadUrl=download_url, permission=permission,
+            providerId=provider_id if provider_id.isascii() and provider_id.isdigit() else None,
+            downloadBytes=size if type(size) is int and 0 < size < 2**53 else None))
+    return rows
+
+
 @functools.lru_cache(maxsize=128)
 def candidates(provider, title, artist):
     query = artist + ' ' + title
@@ -51,12 +94,8 @@ def candidates(provider, title, artist):
         return [dict(title=t['title'],artist=t['user']['name'],label='Audius',
                  url='https://api.audius.co/v1/tracks/'+t['id']+'/stream', downloadable=False)
                 for t in r.json()['data'] if not t.get('is_stream_gated') and t.get('is_streamable',True)]
-    if provider == 'jamendo' and os.getenv('JAMENDO_CLIENT_ID'):
-        r = network_usage.get('metadata', 'https://api.jamendo.com/v3.0/tracks/',params={'client_id':os.environ['JAMENDO_CLIENT_ID'],
-            'artist_name':artist,'namesearch':title,'limit':10,'format':'json'},timeout=5)
-        r.raise_for_status()
-        return [dict(title=t['name'],artist=t['artist_name'],label='Jamendo',url=t['audio'],
-                downloadUrl=t.get('audiodownload'),downloadable=t.get('audiodownload_allowed',False)) for t in r.json()['results']]
+    if provider == 'jamendo':
+        return jamendo_candidates(title, artist)
     if provider == 'soundcloud' and os.getenv('SOUNDCLOUD_ACCESS_TOKEN'):
         headers={'Authorization':'OAuth '+os.environ['SOUNDCLOUD_ACCESS_TOKEN']}
         r=network_usage.get('metadata', 'https://api.soundcloud.com/tracks',params={'q':query,'access':'playable','limit':8},headers=headers,timeout=5)

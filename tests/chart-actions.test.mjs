@@ -44,8 +44,8 @@ test('chart queue preserves all metadata occurrences and reads only selected loc
   assert.equal(reads,0); assert.equal(files,0);
   const a=await loadChartLocalReference(entries[0],read,load,new AbortController().signal);
   assert.equal(a.matchedTrack.id,valid.id); assert.equal(reads,1); assert.equal(files,1);
-  await assert.rejects(loadChartLocalReference(entries[1],read,load),{name:'NotAllowedError'});
-  await assert.rejects(loadChartLocalReference(entries[3],read,load),{name:'NotAllowedError'});
+  await assert.rejects(loadChartLocalReference(entries[1],read,load),{name:'RecordingUnavailableError'});
+  await assert.rejects(loadChartLocalReference(entries[3],read,load),{name:'RecordingUnavailableError'});
   assert.equal(files,1);
   const aborted=new AbortController(); aborted.abort();
   await assert.rejects(loadChartLocalReference(entries[2],read,load,aborted.signal),{name:'AbortError'});

@@ -1,3 +1,4 @@
+import { combineSignals } from './abort.js';
 import { privateHistoryEnabled } from './storage.js';
 
 const KEY = 'musicy-network-mode-v1';
@@ -6,14 +7,23 @@ const OPTIONAL_KEY = 'musicy-optional-network-v1';
 const MODES = new Set(['normal', 'saver', 'offline']);
 const ARTWORK_POLICIES = new Set(['auto', 'on', 'off']);
 const optionalKinds = new Set(['metadata', 'update']);
-let mode = 'saver';
+let mode = 'normal';
 let artwork = 'auto';
 let optional = {};
-let network = { transport: 'unknown', metered: null };
-const pending = new Set();
+let network = { transport: 'unknown', metered: null, saveData: null };
+let onlineScope = new AbortController();
+let playbackActive = false;
 try {
   const saved = localStorage.getItem(KEY);
   if (MODES.has(saved)) mode = saved;
+  else {
+    // Existing web installs leave this marker after initialization, even
+    // when the user has never opened network settings.
+    if (localStorage.getItem('musicy-collection-history-timed') === '1'
+        || localStorage.getItem('sonora_music_state_v2')
+        || localStorage.getItem('musicy-private-history') !== null) mode = 'saver';
+    try { localStorage.setItem(KEY, mode); } catch {}
+  }
   const savedArtwork = localStorage.getItem(ARTWORK_KEY);
   if (ARTWORK_POLICIES.has(savedArtwork)) artwork = savedArtwork;
   const storedOptional = JSON.parse(localStorage.getItem(OPTIONAL_KEY));
@@ -21,6 +31,24 @@ try {
 } catch {}
 
 export function networkMode() { return mode; }
+export function limitedDownloadNetwork() {
+  return mode === 'saver' || network.metered !== false || !['wifi', 'other'].includes(network.transport)
+    || network.saveData === true || globalThis.navigator?.connection?.saveData === true;
+}
+
+export function onlineTransitionAllowed() {
+  return mode === 'normal' && !limitedDownloadNetwork() && !globalThis.document?.hidden
+    && globalThis.navigator?.onLine !== false;
+}
+
+export function smartDownloadAllowed({ requestMode = mode, transport = network.transport,
+  metered = network.metered, saveData = network.saveData === true || globalThis.navigator?.connection?.saveData === true
+    ? true : network.saveData ?? globalThis.navigator?.connection?.saveData,
+  visible = !globalThis.document?.hidden, playing = playbackActive } = {}) {
+  return requestMode === 'normal' && transport === 'wifi' && metered === false
+    && saveData === false && visible && playing;
+}
+
 export function artworkPolicy() { return artwork; }
 export function optionalNetworkEnabled(kind) { return optional[kind] !== false; }
 
@@ -58,9 +86,10 @@ export function decideRequest({ kind, trigger = 'userAction', mode: requestMode 
   if (kind === 'update' && download && (transport !== 'wifi' || metered !== false)) {
     return { decision: 'defer', reason: 'unmetered-wifi' };
   }
-  if (trigger === 'background') {
+  if (trigger === 'background' || trigger === 'startup') {
     if (requestMode === 'saver') return { decision: 'defer', reason: 'saver-background' };
     if (!optionalNetworkEnabled(kind)) return { decision: 'block', reason: 'optional-disabled' };
+    if (globalThis.document?.hidden || (trigger === 'background' && !playbackActive)) return { decision: 'defer', reason: 'idle' };
   }
   return { decision: 'allow', reason: 'online' };
 }
@@ -69,7 +98,8 @@ export function setNetworkMode(value) {
   if (!MODES.has(value) || value === mode) return;
   mode = value;
   if (mode === 'offline') {
-    for (const controller of pending) controller.abort();
+    onlineScope.abort();
+    onlineScope = new AbortController();
   }
   try { localStorage.setItem(KEY, mode); } catch {}
   notifyPolicy();
@@ -101,12 +131,19 @@ export function allowsNetworkRequest(input, base = globalThis.location?.href) {
 // App realm defence in depth; local packaged resources remain available.
 export function installNetworkPolicy() {
   if (!globalThis.fetch || globalThis.fetch.musicyPolicy) return;
+  globalThis.document?.addEventListener('musicy-playback-state', event => {
+    const active = Boolean(event.detail?.playing);
+    if (active === playbackActive) return;
+    playbackActive = active;
+    globalThis.document.dispatchEvent(new Event('musicy-network-activity'));
+  });
   globalThis.window?.addEventListener('musicy-native-network', event => {
     const detail = event.detail;
     const transport = ['wifi', 'mobile', 'vpn', 'other'].includes(detail?.transport) ? detail.transport : 'unknown';
     const metered = typeof detail?.metered === 'boolean' ? detail.metered : null;
-    if (network.transport === transport && network.metered === metered) return;
-    network = { transport, metered };
+    const saveData = typeof detail?.saveData === 'boolean' ? detail.saveData : null;
+    if (network.transport === transport && network.metered === metered && network.saveData === saveData) return;
+    network = { transport, metered, saveData };
     globalThis.document?.dispatchEvent(new Event('musicy-network-transport'));
   });
   const original = globalThis.fetch.bind(globalThis);
@@ -127,16 +164,9 @@ export function installNetworkPolicy() {
         }
       } catch {}
     }
-    const controller = new AbortController();
     const upstream = options?.signal ?? input?.signal;
-    const onAbort = () => controller.abort(upstream.reason);
-    if (upstream?.aborted) onAbort();
-    else upstream?.addEventListener('abort', onAbort, { once: true });
-    pending.add(controller);
-    return Promise.resolve().then(() => original(input, { ...options, signal: controller.signal })).finally(() => {
-      pending.delete(controller);
-      upstream?.removeEventListener('abort', onAbort);
-    });
+    const signal = upstream ? combineSignals(upstream, onlineScope.signal) : onlineScope.signal;
+    return Promise.resolve().then(() => original(input, { ...options, signal }));
   };
   guarded.musicyPolicy = true;
   globalThis.fetch = guarded;

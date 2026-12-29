@@ -68,14 +68,14 @@ export function bindAndroidUpdates() {
     else settingsButton.setAttribute('aria-label', 'Settings');
   }
 
-  async function check(force = false) {
+  async function check(force = false, startup = false) {
     if (networkMode() === 'offline') {
       checkController?.abort();
       showUpdate(null);
       status.textContent = 'Update checks are disabled in offline-only mode.';
       return;
     }
-    if (!force && decideRequest({ kind: 'update', trigger: 'background' }).decision !== 'allow') {
+    if (!force && decideRequest({ kind: 'update', trigger: startup ? 'startup' : 'background' }).decision !== 'allow') {
       if (automaticCheck) checkController?.abort();
       if (Date.now() < nextCheck) return;
       status.textContent = 'Use Check for updates to check manually.';
@@ -103,7 +103,7 @@ export function bindAndroidUpdates() {
       if (networkMode() === 'offline') {
         showUpdate(null);
         status.textContent = 'Update checks are disabled in offline-only mode.';
-      } else if (!automaticCheck || decideRequest({ kind: 'update', trigger: 'background' }).decision === 'allow') {
+      } else if (!automaticCheck || decideRequest({ kind: 'update', trigger: startup ? 'startup' : 'background' }).decision === 'allow') {
         status.textContent = 'Could not check GitHub. Try again when you are online.';
         nextCheck = Date.now() + retryMs;
       }
@@ -144,8 +144,8 @@ export function bindAndroidUpdates() {
     }
     showInstallStatus('Starting download...');
   });
-  settingsButton.addEventListener('click', () => check());
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  document.addEventListener('musicy-network-activity', () => check());
+  document.addEventListener('visibilitychange', () => check());
   setInterval(() => { if (!document.hidden) check(); }, intervalMs);
-  check();
+  check(false, true);
 }

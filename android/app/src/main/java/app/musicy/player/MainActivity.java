@@ -2,6 +2,9 @@ package app.musicy.player;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.net.Uri;
 import android.net.ConnectivityManager;
@@ -57,6 +60,10 @@ public final class MainActivity extends Activity {
     private long nextUsageRead;
     private ConnectivityManager connections;
     private boolean watchingNetwork;
+    private boolean watchingDataSaver;
+    private final BroadcastReceiver dataSaverChanges = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) { sendNetworkState(); }
+    };
     private final String statsSession = java.util.UUID.randomUUID().toString();
     private final ConnectivityManager.NetworkCallback networkChanges = new ConnectivityManager.NetworkCallback() {
         @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
@@ -78,8 +85,10 @@ public final class MainActivity extends Activity {
             : capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "mobile" : "other";
         String metered = !connected ? "null"
             : Boolean.toString(!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+        String saveData = connections == null ? "null" : Boolean.toString(
+            connections.getRestrictBackgroundStatus() != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED);
         web.evaluateJavascript("window.dispatchEvent(new CustomEvent('musicy-native-network',{detail:{transport:"
-            + JSONObject.quote(transport) + ",metered:" + metered + "}}))", null);
+            + JSONObject.quote(transport) + ",metered:" + metered + ",saveData:" + saveData + "}}))", null);
     }
 
     private void sendUsageHistory() {
@@ -120,6 +129,15 @@ public final class MainActivity extends Activity {
             try {
                 connections.registerDefaultNetworkCallback(networkChanges);
                 watchingNetwork = true;
+            } catch (RuntimeException unavailable) {}
+            try {
+                IntentFilter filter = new IntentFilter(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED);
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(dataSaverChanges, filter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    registerReceiver(dataSaverChanges, filter);
+                }
+                watchingDataSaver = true;
             } catch (RuntimeException unavailable) {}
         }
         updates = new UpdateDownloads(this, status -> {
@@ -349,6 +367,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         statsHandler.removeCallbacks(sampleStats);
         if (watchingNetwork) connections.unregisterNetworkCallback(networkChanges);
+        if (watchingDataSaver) unregisterReceiver(dataSaverChanges);
         usageWorker.shutdownNow();
         if (filePicker != null) filePicker.onReceiveValue(null);
         if (localPlayback != null) localPlayback.close();

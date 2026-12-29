@@ -18,7 +18,6 @@ export function renderQueues(player, trackContextMenu) {
   const count = state.queue.length;
   for (const button of [els.clearQueueBtn, els.mobileClearBtn]) button.disabled = count === 0;
   els.queueCountLabel.textContent = `(${count})`;
-  els.mobQueueCount.textContent = String(count);
 
   const buildInto = (container) => {
     container.innerHTML = '';

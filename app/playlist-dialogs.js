@@ -2,7 +2,8 @@ import { els } from './app-dom.js';
 import { state } from './app-state.js';
 import { isCatalogTrack } from './catalog.js';
 import { makeId } from './ids.js';
-import { nextPlaylistName, playlistOccurrences } from './library-order.js';
+import { nextPlaylistName, playlistOccurrences, playlistQueueEntries } from './library-order.js';
+import { toggleCollectionPlayback } from './playback-queue.js';
 import { el } from './ui-elements.js';
 
 export function createPlaylistDialogs({ player, setView, onCollectionsChanged }) {
@@ -11,7 +12,8 @@ export function createPlaylistDialogs({ player, setView, onCollectionsChanged })
 
   function openPlaylistPicker(track) {
     if (!isCatalogTrack(track)) return;
-    pickerTrack = { ...track };
+    const { playlistOrigin, ...reference } = track;
+    pickerTrack = reference;
     els.pickerTrackLabel.textContent = `${track.title} — ${track.artist}`;
     renderPickerPlaylists();
     els.playlistPickerDialog.showModal();
@@ -108,11 +110,12 @@ export function createPlaylistDialogs({ player, setView, onCollectionsChanged })
 
   els.playPlaylistBtn.addEventListener('click', () => {
     const pl = state.playlists.find((p) => p.id === state.activePlaylistId);
-    if (pl) player.queueTrackList(pl.tracks);
+    if (pl) toggleCollectionPlayback(player, 'playlistOrigin', pl.id,
+      () => player.queueTrackList(playlistQueueEntries(pl)));
   });
   els.queuePlaylistBtn.addEventListener('click', () => {
     const pl = state.playlists.find((p) => p.id === state.activePlaylistId);
-    if (pl) player.queueTrackList(pl.tracks, { replaceQueue: false });
+    if (pl) player.queueTrackList(playlistQueueEntries(pl), { replaceQueue: false });
   });
   els.renamePlaylistBtn.addEventListener('click', () => openCreatePlaylistModal('rename'));
   const copy = el('button', 'btn btn-secondary', 'Copy playlist');

@@ -8,7 +8,7 @@ const key = value => typeof value === 'string' ? recordingMatchKey(value) : '';
 export function matchesChartOccurrence(current, chartId, index, trackId) {
   if (!current) return false;
   if (current.chartOrigin) return current.chartOrigin.id === chartId && current.chartOrigin.index === index;
-  return Boolean(trackId && current.id === trackId);
+  return Boolean(!current.playlistOrigin && trackId && current.id === trackId);
 }
 export function chartLocalCandidates(row, tracks) {
   const title = key(row?.title), artist = key(row?.artist);
@@ -85,14 +85,14 @@ export function chartQueueEntries(chart) {
 export async function loadChartLocalReference(ref, readLibrary, readFile, signal) {
   const active=()=>{ if(signal?.aborted) throw new DOMException('Cancelled','AbortError'); };
   active();
-  if(!isChartReference(ref)) throw new DOMException('Invalid chart recording.','NotAllowedError');
+  if (!isChartReference(ref) && !ref.chartOrigin) throw new Error('Invalid chart recording.');
   const library=await readLibrary();
   active();
   const candidates=chartLocalCandidates(ref,library.tracks);
-  if(candidates.length!==1) throw new DOMException('Recording unavailable in Musicy.','NotAllowedError');
+  if(candidates.length!==1) throw new DOMException('Recording unavailable in Musicy.', 'RecordingUnavailableError');
   const track=candidates[0];
   const file=await readFile(track.recordingId);
   active();
-  if(!file?.blob || !file.local || file.temporary) throw new DOMException('Recording unavailable in Musicy.','NotAllowedError');
-  return {blob:file.blob,local:true,matchedTrack:track,sourceLabel:'On device'};
+  if(!file?.blob || !file.local || file.temporary) throw new DOMException('Recording unavailable in Musicy.', 'RecordingUnavailableError');
+  return { blob: file.blob, local: true, matchedTrack: track, sourceLabel: 'On device' };
 }

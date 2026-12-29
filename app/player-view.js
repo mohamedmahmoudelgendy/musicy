@@ -5,6 +5,7 @@ import { albumatyArtworkUrl } from './catalog.js';
 import { appendArtwork, el, formatTime, updateRangeFill, visibleSourceLabel } from './ui-elements.js';
 import { icon } from './vendor-ui.js';
 import { allowArtwork } from './network-policy.js';
+import { translate as t } from './interface-preferences.js';
 
 export function showTrackLoading() {
   showPlaybackSource('Loading recording…');
@@ -19,8 +20,8 @@ export function showPlaybackSource(label) {
   sidebar.hidden = !visible;
 }
 
-export function showAlbumatyPlaybackError(item) {
-  showPlaybackSource('No playable full recording found');
+export function showAlbumatyPlaybackError(item, message) {
+  showPlaybackSource(t(message));
   updatePlayPauseUI(false);
 }
 
@@ -102,7 +103,9 @@ export function updateDeckLikeButton() {
 export function updatePlayPauseUI(isPlaying) {
   els.playIcon.hidden = isPlaying;
   els.pauseIcon.hidden = !isPlaying;
-  const label = isPlaying ? 'Pause' : 'Play';
+  const message = isPlaying ? 'Pause' : 'Play';
+  const label = t(message);
+  els.playPauseBtn.dataset.label = els.playPauseBtn.dataset.tooltip = message;
   els.playPauseBtn.title = label;
   els.playPauseBtn.setAttribute('aria-label', label);
   els.deckEq.classList.toggle('playing', isPlaying);
@@ -110,8 +113,7 @@ export function updatePlayPauseUI(isPlaying) {
 }
 
 export function updateTrackPlayButton(button, isPlaying) {
-  const action = isPlaying ? 'Pause' : 'Play';
-  const label = `${action} ${button.dataset.trackTitle}`;
+  const label = t(isPlaying ? 'Pause {title}' : 'Play {title}', { title: button.dataset.trackTitle });
   if (button.title === label) return;
   button.title = label;
   button.setAttribute('aria-label', label);
@@ -153,7 +155,7 @@ export function updateRepeatUI(player) {
 
 function renderTrackListsPlayingState(isPlaying) {
   const current = state.queue[state.currentIndex];
-  document.querySelectorAll('.track-row[data-track-id]').forEach((row) => {
+  document.querySelectorAll('.track-row[data-track-id]:not([data-playlist-origin])').forEach((row) => {
     row.classList.toggle('playing', isPlaying && row.dataset.trackId === current?.id);
   });
   document.querySelectorAll('[data-track-play]').forEach((button) => {

@@ -179,7 +179,7 @@ test('autoplay denial pauses the selected item and recording starts only after a
 test('a stalled chart candidate leaves time for another source on the same occurrence', async () => {
   const clocks = [];
   const { player, audio, loads, listened, state } = playbackHarness({
-    loadTrack: () => ({ sources: [{ url: 'fixture:slow' }, { url: 'fixture:valid' }] }),
+    loadTrack: () => ({ retryDelayMs: 0, sources: [{ url: 'fixture:slow' }, { url: 'fixture:valid' }] }),
     onLoad(audio) {
       if (audio.src !== 'fixture:valid') return;
       audio.readyState = 1;
@@ -195,7 +195,11 @@ test('a stalled chart candidate leaves time for another source on the same occur
   assert.deepEqual(clocks.map(({ ms }) => ms), [35000, 8000]);
   clocks[1].clock.abort(new DOMException('Fixture timeout', 'TimeoutError'));
   await wait();
-  assert.deepEqual(clocks.map(({ ms }) => ms), [35000, 8000, 8000, 8000]);
+  assert.deepEqual(clocks.map(({ ms }) => ms), [35000, 8000, 8000]);
+  assert.equal(audio.src, 'fixture:slow');
+  clocks[2].clock.abort(new DOMException('Second fixture timeout', 'TimeoutError'));
+  await wait();
+  assert.deepEqual(clocks.map(({ ms }) => ms), [35000, 8000, 8000, 8000, 8000]);
   assert.deepEqual(loads, [state.queue[0].uid]);
   assert.deepEqual(listened, [state.queue[0].uid]);
   assert.equal(player.snapshot.playing, true);
@@ -252,4 +256,28 @@ test('clearing the queue discards a stalled source and any late result', async (
   assert.equal(player.snapshot.status, 'idle');
   assert.equal(audio.src, '');
   assert.deepEqual(listened, []);
+});
+
+
+test('chart queueing transfers nothing and a transient start failure retries the same source once', async () => {
+  const calls = [];
+  const { player, audio, state, loads, listened } = playbackHarness({
+    loadTrack: () => ({ retryDelayMs: 0, sources: [{ url: 'fixture:primary' }, { url: 'fixture:other' }] }),
+    onLoad(audio) {
+      calls.push(audio.src);
+      audio.readyState = 1;
+      audio.duration = 180;
+    },
+    onPlay(audio) {
+      if (calls.length === 1) return Promise.reject(new DOMException('Synthetic network error', 'NetworkError'));
+      audio.paused = false;
+      return Promise.resolve();
+    }
+  });
+  player.queueTrackList(chartQueueEntries(chart), { replaceQueue: false });
+  await wait();
+  assert.deepEqual(loads, [state.queue[0].uid]);
+  assert.deepEqual(calls, ['fixture:primary', 'fixture:primary']);
+  assert.equal(audio.src, 'fixture:primary');
+  assert.deepEqual(listened, [state.queue[0].uid]);
 });

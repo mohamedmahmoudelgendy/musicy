@@ -1,6 +1,7 @@
 import { waitForAbortable, withTimeout } from './abort.js';
 import { cachedListeningAudio, removeListeningCache } from './listening-cache.js';
 import { networkMode } from './network-policy.js';
+import { SMART_PERMISSION } from './smart-cache.js';
 
 
 function metadata(audio, timeout) {
@@ -23,18 +24,50 @@ function metadata(audio, timeout) {
   });
 }
 
+function transientAudioError(error) {
+  return error?.code === 2 || error?.name === 'TimeoutError' || error?.name === 'NetworkError';
+}
+
+function retryRecordingSource(details, error) {
+  if (!details.retryBudget?.available || !transientAudioError(error)) return false;
+  details.retryBudget.available = false;
+  return true;
+}
+
+function waitForRecordingRetry(signal, delay = 200) {
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, delay);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+  });
+}
+
 export async function chooseRecordingAudio(audio, details, signal,
   { timeoutSignal = withTimeout, metadataTimeout = 22000, diagnostics } = {}) {
+  let lastError;
   const iterator = details.iterator ||= (details.sources[Symbol.asyncIterator]?.() || details.sources[Symbol.iterator]());
   while (true) {
     signal.throwIfAborted();
     if (networkMode() === 'offline' && !details.local) break;
     const pending = details.pendingSource;
+    if (!pending && details.tried?.size >= details.maxSources) break;
     details.pendingSource = undefined;
     const {value: source, done} = pending
       ? { value: pending } : await waitForAbortable(iterator.next(), signal);
     if (done) break;
-    if (details.forDownload && source.downloadable === false) continue;
+    if (!source?.url) continue;
+    details.tried ||= new Set();
+    if (!pending && details.tried.has(source.url)) continue;
+    details.tried.add(source.url);
+    if (pending && details.retryDelay) await waitForRecordingRetry(signal, details.retryDelay);
+    details.retryDelay = undefined;
     signal.throwIfAborted();
     const cached = pending ? undefined : cachedListeningAudio(source.url);
     for (const blob of cached ? [cached, undefined] : [undefined]) {
@@ -56,6 +89,13 @@ export async function chooseRecordingAudio(audio, details, signal,
         }
       } catch (error) {
         signal.throwIfAborted();
+        if (error?.name === 'NotAllowedError' || error?.name === 'AbortError' || error?.code === 1) throw error;
+        lastError = error;
+        if (!blob && retryRecordingSource(details, error)) {
+          details.pendingSource = source;
+          details.retryDelay = details.retryDelayMs ?? 200;
+          diagnostics?.record('retry', { phase: 'metadata' });
+        }
         diagnostics?.record('metadata-failed', { code: audio.error?.code || 0,
           timedOut: error?.name === 'TimeoutError' });
       } finally {
@@ -67,14 +107,40 @@ export async function chooseRecordingAudio(audio, details, signal,
     }
   }
   audio.removeAttribute('src');
-  throw new Error('No playable full recording was available');
+  throw lastError || new Error('No playable full recording was available');
 }
 
-export function recoverRecordingSource(details, source) {
+export function recoverRecordingSource(details, source, error) {
   if (!source) return details?.recoverTemporary?.();
   if (source.cachedBlob) {
     removeListeningCache(source.url, source.cachedBlob);
     details.pendingSource = source;
+  } else if (retryRecordingSource(details, error)) {
+    details.pendingSource = source;
+    details.retryDelay = details.retryDelayMs ?? 200;
   }
   return details;
+}
+
+export function authorizedDownload(source) {
+  if (source?.label !== 'Jamendo' || source.downloadable !== true
+      || typeof source.downloadUrl !== 'string' || source.downloadUrl === source.url) return false;
+  try {
+    const url = new URL(source.downloadUrl);
+    return url.protocol === 'https:' && (url.hostname === 'jamendo.com' || url.hostname.endsWith('.jamendo.com'))
+      && !url.username && !url.password && !url.port && !url.hash && url.pathname !== '/';
+  } catch { return false; }
+}
+
+export function authorizedTransitionStream(source) {
+  const duration = Number(source?.duration);
+  if (!authorizedDownload(source) || source.permission !== SMART_PERMISSION
+      || typeof source.providerId !== 'string' || !/^[1-9][0-9]*$/.test(source.providerId)
+      || typeof source.url !== 'string' || !Number.isFinite(duration) || duration <= 0) return false;
+  try {
+    const url = new URL(source.url);
+    return url.protocol === 'https:' && (url.hostname === 'jamendo.com' || url.hostname.endsWith('.jamendo.com'))
+      && !url.username && !url.password && !url.port && !url.hash
+      && (url.pathname !== '/' || url.searchParams.get('trackid') === source.providerId);
+  } catch { return false; }
 }

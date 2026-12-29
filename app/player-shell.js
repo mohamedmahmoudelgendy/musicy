@@ -17,6 +17,7 @@ export function mountPlayerShell() {
           <div class="player-artist" id="deckArtist" dir="auto">Search for music</div>
         </div>
         <div class="player-quick-actions">
+          <button type="button" class="icon-btn deck-save-offline" id="deckSaveOfflineBtn" title="Save for offline" aria-label="Save for offline" data-label="Save for offline" data-icon="download" disabled></button>
           <button type="button" class="icon-btn" id="deckLikeBtn" title="Like current track" aria-label="Like current track"></button>
           <button type="button" class="icon-btn" id="deckAddPlaylistBtn" title="Add current track to playlist" aria-label="Add current track to playlist" data-icon="playlist-add"></button>
         </div>
@@ -78,7 +79,7 @@ export function mountPlayerShell() {
         <span data-icon="library"></span><span data-message="Library">Library</span>
       </button>
       <button type="button" class="mobile-nav-btn" data-nav="queue" id="mobNavQueue">
-        <span data-icon="queue"></span><span><span data-message="Queue">Queue</span> (<span id="mobQueueCount">0</span>)</span>
+        <span data-icon="queue"></span><span data-message="Queue">Queue</span>
       </button>
     </nav>
   `;

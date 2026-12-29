@@ -1,3 +1,4 @@
+import { playbackPreference, setPlaybackPreference } from './playback-preferences.js';
 import { catalogStore } from './catalog-store.js';
 import { bindAndroidUpdates } from './android-updates.js';
 import { collectionHistoryItems, removeCollection } from './collection-history.js';
@@ -12,6 +13,15 @@ export function bindPreferences(options) {
   const settings = document.querySelector('#settingsDialog');
   bindInterfacePreferences(settings);
   bindNetworkUsage();
+  for (const [preference, id] of Object.entries({
+    smartOffline: '#musicySmartOffline', smoothTransitions: '#musicySmoothTransitions'
+  })) {
+    const control = settings.querySelector(id);
+    control.checked = playbackPreference(preference);
+    control.onchange = () => {
+      if (!setPlaybackPreference(preference, control.checked)) control.checked = playbackPreference(preference);
+    };
+  }
   const quality = document.querySelector('#alphaQuality');
   quality.value = localStorage.getItem('alpha-quality') || 'normal';
   quality.onchange = () => localStorage.setItem('alpha-quality',quality.value);
@@ -96,6 +106,21 @@ export function bindPreferences(options) {
         }
       };
       actions.append(el('span', 'cache-size', amount), button);
+      if (entry.smart) {
+        const keep = el('button', 'btn btn-secondary', translate('Keep offline'));
+        keep.type = 'button';
+        keep.onclick = async () => {
+          keep.disabled = true;
+          try {
+            if (await catalogStore.promoteSmartAudio(entry.id)) cacheStatus.textContent = translate('Saved on this device.');
+            await renderCache();
+          } catch {
+            cacheStatus.textContent = translate('Not enough app storage.');
+            keep.disabled = false;
+          }
+        };
+        actions.prepend(keep);
+      }
       row.append(copy, actions);
       group.append(row);
     }
@@ -136,6 +161,22 @@ export function bindPreferences(options) {
             (await loadLocalCatalog()).forgetCachedDirectories([entry.id]);
           })
       );
+      const clear = el('button', 'btn btn-secondary', translate('Clear temporary audio'));
+      clear.type = 'button';
+      clear.disabled = !audio.length;
+      clear.onclick = async () => {
+        clear.disabled = true;
+        document.dispatchEvent(new Event('musicy-temporary-audio-cleared'));
+        try {
+          await catalogStore.clearTemporaryAudio();
+          cacheStatus.textContent = translate('Temporary audio cleared.');
+          await renderCache();
+        } catch {
+          cacheStatus.textContent = translate('Could not load cache details.');
+          clear.disabled = false;
+        }
+      };
+      cacheItems.append(clear);
     } catch {
       cacheStatus.textContent = 'Could not load cache details.';
     }

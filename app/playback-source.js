@@ -1,39 +1,82 @@
+import { matchesSmartAudio } from './smart-cache.js';
 import { isChartReference, loadChartLocalReference } from './chart-actions.js';
+import { durationMatches, recordingFileKey, recordingFileMatchKey, recordingVersion } from './recording-match.js';
+import { recordingMatchKey } from './search-keys.js';
+
+export async function findSavedRecording(track, signal, { readSaved, matchingSavedFiles }) {
+  const keys = new Set([recordingFileKey(track), 'recording:' + track.id]);
+  for (const id of keys) {
+    const stored = await readSaved(id).catch(() => null);
+    signal.throwIfAborted();
+    if (stored?.blob?.size && !stored.temporary
+        && (stored.variant === undefined || stored.variant === recordingVersion(track))) return stored;
+  }
+  // References with no video ID can only be linked by an unambiguous local match.
+  if (!isChartReference(track) || !matchingSavedFiles) return;
+  const matches = (await matchingSavedFiles(recordingFileMatchKey(track)).catch(() => []))
+    .filter(file => file?.blob?.size && !file.temporary && track.duration > 0
+      && file.variant === recordingVersion(track) && durationMatches(track.duration, file.duration)
+      && (!track.album || !file.album || recordingMatchKey(file.album) === recordingMatchKey(track.album)));
+  signal.throwIfAborted();
+  if (matches.length === 1) return matches[0];
+}
 
 export async function selectPlaybackSource(track, signal,
-  { mode, readLibrary, readFile, readCatalog, getLoadedCatalog, candidates,
-    online = () => mode !== 'offline' }, { playback = false } = {}) {
+  { mode, readLibrary, readFile, readSaved = readFile, matchingSavedFiles, readCatalog, getLoadedCatalog,
+    candidates, readTemporary, removeTemporary, touchTemporary, online = () => mode !== 'offline' },
+  { playback = false, candidateSignal = signal, localOnly = false } = {}) {
   signal.throwIfAborted();
   const offline = mode === 'offline';
-  if (track.sourceType === 'chart-local') {
-    if (!isChartReference(track)) throw new Error('Invalid chart recording.');
+  const chartReference = isChartReference(track);
+  if (track.sourceType === 'chart-local' && !chartReference) throw new Error('Invalid chart recording.');
+  const readLocal = item => findSavedRecording(item, signal, { readSaved, matchingSavedFiles });
+  let stored = await readLocal(track);
+  if (stored) return stored;
+  if (chartReference || track.chartOrigin) {
     try {
       return await loadChartLocalReference(track, readLibrary, readFile, signal);
     } catch (error) {
       signal.throwIfAborted();
-      if (error.name !== 'NotAllowedError') throw error;
-      if (offline) throw new Error(error.message);
-      return { sources: candidates(track, null, null, signal) };
+      if (error.name !== 'RecordingUnavailableError') throw error;
     }
   }
-  const localOnly = offline || track.sourceType === 'device';
-  let catalog;
-  if (track.sourceType !== 'device') {
-    catalog = offline ? getLoadedCatalog?.() : await readCatalog().catch(() => null);
+  if (track.sourceType === 'device') throw new Error('This local audio copy is unavailable.');
+  const id = recordingFileKey(track);
+  const temporary = await readTemporary?.(id).catch(() => null);
+  signal.throwIfAborted();
+  let smart;
+  if (temporary?.provenance === 'smart-provider-download') {
+    if (matchesSmartAudio(temporary, track)) {
+      smart = temporary;
+      if (playback) void touchTemporary?.(id).catch(() => {});
+    } else void removeTemporary?.(id).catch(() => {});
   }
+  const catalog = getLoadedCatalog?.() || (!smart && !offline && !localOnly && !chartReference
+    ? await readCatalog().catch(() => null) : null);
   signal.throwIfAborted();
   const indexed = catalog?.recording(track.id);
-  const remote = () => ({ sources: candidates(track, indexed, catalog?.artist(track.artistId), signal) });
-  const ids = new Set([track.recordingId, indexed?.recordingId, 'recording:' + track.id].filter(Boolean));
-  for (const id of ids) {
-    const stored = await readFile(id).catch(() => null);
-    signal.throwIfAborted();
-    if (stored?.temporary && (localOnly || !stored.blob?.size)) continue;
-    if (stored?.blob) return stored.temporary && playback
-      ? { ...stored, recoverTemporary: () => online() ? remote() : undefined }
-      : stored;
+  if (indexed && recordingVersion(indexed) === recordingVersion(track)
+      && recordingFileKey(indexed) !== recordingFileKey(track)) {
+    stored = await readLocal(indexed);
+    if (stored) return stored;
   }
-  if (localOnly) throw new Error(offline ? 'Offline-only mode: attach or import a local audio file first.'
-    : 'This local audio copy is unavailable.');
+  const remote = () => ({ sources: candidates(track, indexed, catalog?.artist(track.artistId), candidateSignal) });
+  if (smart) {
+    const invalidateTemporary = () => { void removeTemporary?.(id).catch(() => {}); };
+    return playback ? { ...smart, invalidateTemporary, recoverTemporary: () => {
+      invalidateTemporary();
+      return online() ? remote() : undefined;
+    } } : smart;
+  }
+  if (offline || localOnly) {
+    throw Object.assign(new Error('Recording unavailable offline.'), { name: 'OfflineRecordingError' });
+  }
+  for (const key of new Set([recordingFileKey(track), indexed?.recordingId, 'recording:' + track.id].filter(Boolean))) {
+    const temporary = await readFile(key).catch(() => null);
+    signal.throwIfAborted();
+    if (temporary?.temporary && temporary.provenance !== 'smart-provider-download' && temporary.blob?.size) return playback
+      ? { ...temporary, recoverTemporary: () => online() ? remote() : undefined }
+      : temporary;
+  }
   return remote();
 }

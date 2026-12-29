@@ -1,3 +1,4 @@
+import { bindSmartOffline } from './smart-offline.js';
 import { expireCollectionHistory, HISTORY_AGE, migrateListeningHistory, rememberCollection, trackCollection } from './collection-history.js';
 import { els } from './app-dom.js';
 import { persist, state } from './app-state.js';
@@ -6,9 +7,10 @@ import { isCatalogTrack } from './catalog.js';
 import { catalogStore } from './catalog-store.js';
 import { importFile } from './device.js';
 import { makeId } from './ids.js';
+import { translate } from './interface-preferences.js';
 import { renderMobileHome } from './mobile-home.js';
 import { bindMobilePlayer } from './mobile-player.js';
-import { resolveRecording } from './offline-audio.js';
+import { resolveRecording, resolveTransitionStream } from './offline-audio.js';
 import { installNetworkPolicy, networkMode } from './network-policy.js';
 import { createLibraryView } from './library-view.js';
 import { bindLibraryTools } from './library-tools.js';
@@ -30,7 +32,7 @@ import * as playerView from './player-view.js';
 installNetworkPolicy();
 document.addEventListener('musicy-playback-state', event => paintPlaybackIndicators(event.detail));
 let skippedNoticeTimer;
-document.addEventListener('musicy-track-skipped', event => {
+function showPlaybackFailure(event) {
   let notice = document.getElementById('playbackSkipNotice');
   if (!notice) {
     notice = document.createElement('p');
@@ -39,11 +41,23 @@ document.addEventListener('musicy-track-skipped', event => {
     notice.setAttribute('role', 'status');
     document.body.append(notice);
   }
-  notice.textContent = `${event.detail.title} · ${'Recording unavailable. Skipping to next track.'}`;
+  const { title, message, retry } = event.detail;
+  const skipped = event.type === 'musicy-track-skipped';
+  notice.textContent = [title, translate(message), skipped && translate('Skipping to the next track.')].filter(Boolean).join(' · ');
+  if (retry) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-secondary';
+    button.textContent = translate('Retry playback');
+    button.onclick = () => { notice.hidden = true; retry(); };
+    notice.append(' ', button);
+  }
   notice.hidden = false;
   clearTimeout(skippedNoticeTimer);
-  skippedNoticeTimer = setTimeout(() => { notice.hidden = true; }, 5000);
-});
+  skippedNoticeTimer = setTimeout(() => { notice.hidden = true; }, 8000);
+}
+document.addEventListener('musicy-track-skipped', showPlaybackFailure);
+document.addEventListener('musicy-playback-unavailable', showPlaybackFailure);
 
 const sleepTimer = createSleepTimer({
   selected: () => state.queue[state.currentIndex]?.uid || state.queue[state.currentIndex]?.id,
@@ -60,7 +74,8 @@ const player = new Playback({
   beforeTrackEnd: () => sleepTimer.poll(true),
   sleepSetting: () => sleepTimer.getSetting(),
   sleepHandoff: () => sleepTimer.clear(),
-  loadTrack: resolveRecording
+  loadTrack: resolveRecording,
+  loadTransitionStream: resolveTransitionStream
 });
 
 const trackContextMenu = createTrackContextMenu({ player, toggleLike, openPlaylistPicker });
@@ -100,6 +115,7 @@ function openPlaylistPicker(track) {
 
 bindQueueControls(player);
 document.addEventListener('musicy-language', () => renderQueues(player, trackContextMenu));
+bindSmartOffline(() => state.queue[state.currentIndex]);
 bindPlayerControls(player, { toggleLike, openPlaylistPicker });
 bindMobilePlayer({ openQueue: () => {
   setView('queue');
@@ -139,7 +155,10 @@ function toggleLike(track) {
   const idx = state.likedTracks.findIndex((t) => t.id === track.id);
   const likedTracks = [...state.likedTracks];
   if (idx >= 0) likedTracks.splice(idx, 1);
-  else likedTracks.unshift({ ...track });
+  else {
+    const { playlistOrigin, ...reference } = track;
+    likedTracks.unshift(reference);
+  }
   saveCollections({ likedTracks });
 }
 
@@ -211,7 +230,8 @@ document.addEventListener('musicy-artwork-policy', () => {
 function addToRecent(track) {
   if (privateHistoryEnabled()) return;
   const playedAt = Date.now();
-  state.recentTracks = [{ ...track, playedAt }, ...state.recentTracks.filter(t => t.id !== track.id && playedAt - t.playedAt < HISTORY_AGE)].slice(0, 8);
+  const { playlistOrigin, ...reference } = track;
+  state.recentTracks = [{ ...reference, playedAt }, ...state.recentTracks.filter(t => t.id !== track.id && playedAt - t.playedAt < HISTORY_AGE)].slice(0, 8);
   for (const kind of ['artist', 'album']) {
     const collection = trackCollection(kind, track, search.catalog());
     if (collection) rememberCollection(kind, collection, playedAt);
@@ -347,6 +367,7 @@ function removeRecentTrack(track) {
   renderHomeShortcuts();
   trackViews.renderRecent();
   document.dispatchEvent(new CustomEvent('musicy-history', { detail: 'removed' }));
+  document.dispatchEvent(new CustomEvent('musicy-listening-history-cleared', { detail: track }));
 }
 
 function expireHistory() {

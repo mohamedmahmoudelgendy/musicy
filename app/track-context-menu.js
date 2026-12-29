@@ -1,7 +1,7 @@
 import { isLiked } from './app-state.js';
 import { isCatalogTrack } from './catalog.js';
 import { createDeviceEditor } from './device-editor.js';
-import { chooseOfflineAudio } from './offline-audio.js';
+import { chooseOfflineAudio, showOfflineSave } from './offline-audio.js';
 import { el } from './ui-elements.js';
 import { catalogStore } from './catalog-store.js';
 import { setInterfaceMessage, translate } from './interface-preferences.js';
@@ -160,7 +160,8 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
         }
         addAction('file-audio', 'Edit local track details', actOnTrack(item => deviceEditor.open(item)));
         addAction('trash', 'Delete imported copy', actOnTrack(item => deviceEditor.open(item, true)));
-      } else if (track.sourceType !== 'chart-local') {
+      } else {
+        addAction('download', 'Save for offline', actOnTrack(item => showOfflineSave([item])));
         addAction('file-audio', 'Attach offline audio', actOnTrack(chooseOfflineAudio));
       }
       if (entry.remove) addAction('close', entry.removeLabel || 'Remove from queue', actOnTrack(entry.remove));

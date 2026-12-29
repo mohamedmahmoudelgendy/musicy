@@ -34,5 +34,5 @@ export function renderMobileHome(container, state, openView, play, trackContextM
       el('span', 'mobile-tile-art mobile-tile-liked', icon('heart', { filled: true })), () => openView('liked')),
     tile('Library', 'Your collection', el('span', 'mobile-tile-art', icon('library')), () => openView('library'))
   ];
-  container.replaceChildren(...shortcuts.slice(0, 4));
+  container.replaceChildren(...shortcuts.slice(0, 8));
 }

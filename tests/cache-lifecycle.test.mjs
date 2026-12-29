@@ -53,3 +53,100 @@ test('session cache tracks entry sizes, refreshes read order, and exposes metada
     globalThis.fetch = original;
   }
 });
+
+
+test('explicit saves do not promote temporary copies or fetch stream-only sources', async t => {
+  const { catalogStore } = await import('../app/catalog-store.js');
+  const { downloadRecording } = await import('../app/device.js');
+  const track = { id: 'yt-Fixture0001', title: 'Fixture', artist: 'Tester', duration: 30, sourceType: 'ytmusic' };
+  const requests = [];
+  t.mock.method(catalogStore, 'savedFile', async () => undefined);
+  t.mock.method(catalogStore, 'file', async () => ({ temporary: true, blob: new Blob(['fixture']) }));
+  t.mock.method(catalogStore, 'saveFile', async () => assert.fail('A temporary copy may not be promoted'));
+  t.mock.method(globalThis, 'fetch', async path => {
+    requests.push(path);
+    return Response.json([
+      { ...track, label: 'Jamendo', downloadable: true, url: 'https://cdn.jamendo.com/a' },
+      { ...track, label: 'Jamendo', downloadable: false, downloadUrl: 'https://cdn.jamendo.com/a' },
+      { ...track, label: 'Jamendo', downloadable: 'true', downloadUrl: 'https://cdn.jamendo.com/a' },
+      { ...track, label: 'Jamendo', downloadable: true, downloadUrl: 'https://cdn.jamendo.com.invalid/a' },
+      { ...track, label: 'Jamendo', downloadable: true, downloadUrl: 'https://cdn.jamendo.com/a',
+        url: 'https://cdn.jamendo.com/a' }
+    ]);
+  });
+  assert.equal(await downloadRecording(track), 'unavailable');
+  assert.equal(requests.length, 1);
+  assert.match(requests[0], /^\/api\/candidates\?/);
+});
+
+test('an approved download is transferred and committed exactly once', async t => {
+  const { catalogStore } = await import('../app/catalog-store.js');
+  const { downloadRecording } = await import('../app/device.js');
+  const track = { id: 'yt-Fixture0001', title: 'Fixture', artist: 'Tester', duration: 30, sourceType: 'ytmusic' };
+  const requests = [];
+  const sizes = [];
+  t.mock.method(catalogStore, 'savedFile', async () => undefined);
+  const saved = t.mock.method(catalogStore, 'saveFile', async () => {});
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    requests.push(path);
+    if (path.startsWith('/api/candidates?')) return Response.json([
+      { ...track, label: 'Jamendo', downloadable: true, downloadBytes: 7, downloadUrl: 'https://cdn.jamendo.com/fixture' }
+    ]);
+    assert.match(path, /^\/api\/authorized-download\?/);
+    assert.equal(options.redirect, 'error');
+    return new Response('fixture', { headers: { 'Content-Type': 'audio/wav', 'Content-Length': '7' } });
+  });
+  assert.equal(await downloadRecording(track, { onSize: bytes => sizes.push(bytes) }), 'saved');
+  assert.equal(requests.length, 2);
+  assert.deepEqual(sizes, [7, 7]);
+  assert.equal(saved.mock.callCount(), 1);
+  const [id, file] = saved.mock.calls[0].arguments;
+  assert.equal(id, 'recording:yt:Fixture0001');
+  assert.equal(file.provenance, 'provider-download');
+  assert.equal(await file.blob.text(), 'fixture');
+});
+
+
+test('a known download over the remaining quota is rejected before requesting audio', async t => {
+  const { catalogStore } = await import('../app/catalog-store.js');
+  const { downloadRecording } = await import('../app/device.js');
+  const track = { id: 'yt-Fixture0002', title: 'Fixture two', artist: 'Tester', sourceType: 'ytmusic' };
+  t.mock.method(catalogStore, 'savedFile', async () => undefined);
+  const storage = { estimate: async () => ({ usage: 95, quota: 100 }) };
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: storage });
+  t.after(() => { delete navigator.storage; });
+  const fetch = t.mock.method(globalThis, 'fetch', async path => {
+    assert.match(path, /^\/api\/candidates\?/);
+    return Response.json([{ ...track, label: 'Jamendo', downloadable: true,
+      downloadBytes: 7, downloadUrl: 'https://cdn.jamendo.com/fixture' }]);
+  });
+  await assert.rejects(downloadRecording(track), { name: 'QuotaExceededError' });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('cancelling an approved download closes the pending response body and does not save it', async t => {
+  const { catalogStore } = await import('../app/catalog-store.js');
+  const { downloadRecording } = await import('../app/device.js');
+  const track = { id: 'yt-Fixture0003', title: 'Fixture three', artist: 'Tester', sourceType: 'ytmusic' };
+  const controller = new AbortController();
+  let cancelled = false;
+  let notifyPull;
+  const didPull = new Promise(resolve => { notifyPull = resolve; });
+  t.mock.method(catalogStore, 'savedFile', async () => undefined);
+  const saved = t.mock.method(catalogStore, 'saveFile', async () => {});
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path.startsWith('/api/candidates?')) return Response.json([{ ...track, label: 'Jamendo', downloadable: true,
+      downloadUrl: 'https://cdn.jamendo.com/fixture' }]);
+    const stream = new ReadableStream({
+      pull() { notifyPull(); },
+      cancel() { cancelled = true; }
+    }, { highWaterMark: 0 });
+    return new Response(stream, { headers: { 'Content-Type': 'audio/wav' } });
+  });
+  const download = downloadRecording(track, { signal: controller.signal });
+  await didPull;
+  controller.abort();
+  await assert.rejects(download, { name: 'AbortError' });
+  assert.equal(cancelled, true);
+  assert.equal(saved.mock.callCount(), 0);
+});

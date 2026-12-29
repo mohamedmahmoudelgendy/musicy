@@ -37,9 +37,9 @@
         <button type="submit" class="btn btn-primary icon-action search-submit" id="searchSubmitBtn" data-icon="search" aria-label="Search" title="Search" data-label="Search" data-tooltip="Search"></button>
       </form>
       <div class="app-header-actions">
-        <button class="btn btn-secondary" type="button" id="openAnalysis" aria-label="Analysis" data-label="Analysis" aria-describedby="networkBudgetNotice" disabled><span class="header-action-icon" aria-hidden="true">▥</span><span class="header-action-label" data-message="Analysis">Analysis</span></button>
+        <button class="btn btn-secondary" type="button" id="openAnalysis" aria-label="Analysis" data-label="Analysis" aria-describedby="networkBudgetNotice" disabled><span class="header-action-icon" data-icon="chart-network" aria-hidden="true"></span><span class="header-action-label" data-message="Analysis">Analysis</span></button>
         <span id="networkBudgetNotice" class="visually-hidden" role="status"></span>
-        <button class="btn btn-secondary" type="button" id="openSettings" aria-label="Settings" data-label="Settings" disabled><span class="header-action-icon" aria-hidden="true">⚙</span><span class="header-action-label" data-message="Settings">Settings</span></button>
+        <button class="btn btn-secondary" type="button" id="openSettings" aria-label="Settings" data-label="Settings" disabled><span class="header-action-icon" data-icon="settings" aria-hidden="true"></span><span class="header-action-label" data-message="Settings">Settings</span></button>
         <div class="header-desktop-actions"><wa-button class="icon-action" size="small" pill id="installPwaBtn" title="Install Musicy"><span data-icon="download"></span><span class="visually-hidden">Install Musicy</span></wa-button></div>
         <div class="header-compact-actions"><wa-button class="icon-action" size="small" pill id="mobileInstallBtn" title="Install Musicy"><span data-icon="download"></span><span class="visually-hidden">Install Musicy</span></wa-button></div>
       </div>
@@ -121,25 +121,27 @@
 
         <!-- CHART VIEW -->
         <section class="view-panel" id="viewChart" data-view-panel="chart">
-          <div class="chart-page-header">
-            <button type="button" id="chartBack" class="btn btn-secondary" data-message="Back to Home">Back to Home</button>
+          <button type="button" id="chartBack" class="btn btn-secondary collection-back chart-back" aria-label="Back to Home" data-label="Back to Home"><span data-icon="back"></span></button>
+          <div class="collection-banner collection-detail-banner">
             <div id="chartCover" class="alpha-chart-art" aria-hidden="true"><img alt="" /><span class="chart-cover-badge"></span></div>
-            <h1 id="chartTitle" tabindex="-1">Chart</h1>
-            <p id="chartSource"></p>
-            <div class="chart-status-bar">
-              <p id="chartStatus" role="status" aria-live="polite"></p>
-              <button type="button" id="chartRefresh" class="btn btn-secondary">Refresh</button>
+            <div class="collection-copy">
+              <p id="chartSource"></p>
+              <h1 id="chartTitle" tabindex="-1">Chart</h1>
+              <p id="chartCount"></p>
             </div>
           </div>
-          <div id="chartActions" class="chart-action-bar">
+          <div id="chartActions" class="collection-toolbar">
             <button type="button" id="chartPlayAll" class="btn btn-primary icon-action collection-play" data-icon="play" data-filled data-label="Play all" data-tooltip="Play all" aria-label="Play all" title="Play all"></button>
             <button type="button" id="chartShuffle" class="icon-btn icon-action collection-tool" data-icon="shuffle" data-label="Shuffle" data-tooltip="Shuffle" aria-label="Shuffle" title="Shuffle" aria-pressed="false"></button>
             <button type="button" id="chartAddAll" class="icon-btn icon-action collection-tool" data-icon="queue-add" data-label="Add all to queue" data-tooltip="Add all to queue" aria-label="Add all to queue" title="Add all to queue"></button>
             <button type="button" id="chartCancel" class="btn btn-secondary" data-message="Cancel" hidden>Cancel</button>
           </div>
+          <div class="chart-status-bar">
+            <p id="chartStatus" role="status" aria-live="polite"></p>
+            <button type="button" id="chartRefresh" class="btn btn-secondary" data-message="Refresh">Refresh</button>
+          </div>
           <p id="chartActionStatus" class="chart-note" role="status" aria-live="polite"></p>
-          <p class="chart-note" data-message="Chart recordings without an authorized playable source are unavailable.">Chart recordings without an authorized playable source are unavailable.</p>
-          <ol id="chartRows" class="chart-metadata-list" aria-label="Chart tracks"></ol>
+          <ol id="chartRows" class="chart-metadata-list" aria-label="Chart tracks" data-label="Chart tracks"></ol>
         </section>
 
         <!-- SEARCH VIEW -->
@@ -234,19 +236,20 @@
 
         <!-- PLAYLIST DETAIL VIEW -->
         <section class="view-panel" id="viewPlaylist" data-view-panel="playlist">
-          <div class="collection-banner">
-            <div class="collection-art playlist-art" id="playlistViewArt" data-icon="music"></div>
+          <div class="collection-banner collection-detail-banner">
+            <div class="collection-art playlist-art" id="playlistViewArt" data-icon="music" aria-hidden="true"></div>
             <div class="collection-copy">
-              <span class="hero-kicker">Playlist</span>
-              <h1 id="playlistViewTitle">Playlist</h1>
-              <p id="playlistViewSummary">0 songs</p>
-              <div class="hero-actions">
-                <button type="button" class="btn btn-primary icon-action collection-play" id="playPlaylistBtn" data-icon="play" data-filled aria-label="Play playlist" title="Play playlist"></button>
-                <button type="button" class="icon-btn icon-action collection-tool" id="queuePlaylistBtn" data-icon="queue-add" aria-label="Add playlist to queue" title="Add playlist to queue"></button>
-                <button type="button" class="icon-btn icon-action" id="renamePlaylistBtn" data-icon="edit" aria-label="Rename playlist" title="Rename playlist"></button>
-                <button type="button" class="icon-btn icon-action" id="deletePlaylistBtn" data-icon="trash" aria-label="Delete playlist" title="Delete playlist"></button>
-              </div>
+              <p data-message="Playlist">Playlist</p>
+              <h1 id="playlistViewTitle" dir="auto">Playlist</h1>
+              <p id="playlistViewSummary"></p>
             </div>
+          </div>
+          <div id="playlistActions" class="collection-toolbar">
+            <button type="button" class="btn btn-primary icon-action collection-play" id="playPlaylistBtn" data-icon="play" data-filled data-label="Play playlist" data-tooltip="Play playlist" aria-label="Play playlist" title="Play playlist"></button>
+            <button type="button" class="icon-btn icon-action collection-tool" id="queuePlaylistBtn" data-icon="queue-add" data-label="Add playlist to queue" data-tooltip="Add playlist to queue" aria-label="Add playlist to queue" title="Add playlist to queue"></button>
+            <button type="button" class="icon-btn icon-action collection-tool" id="renamePlaylistBtn" data-icon="edit" data-label="Rename playlist" data-tooltip="Rename playlist" aria-label="Rename playlist" title="Rename playlist"></button>
+            <button type="button" class="icon-btn icon-action collection-tool" id="deletePlaylistBtn" data-icon="trash" data-label="Delete playlist" data-tooltip="Delete playlist" aria-label="Delete playlist" title="Delete playlist"></button>
+            <button type="button" id="playlistCancel" class="btn btn-secondary" data-message="Cancel" hidden>Cancel</button>
           </div>
           <div class="track-list" id="playlistTracksList"></div>
         </section>
@@ -299,7 +302,7 @@
       <label class="alpha-quality"><span data-message="Language">Language</span> <select id="musicyLanguage"><option value="en" lang="en">English</option><option value="ar" lang="ar">العربية</option></select></label>
       <label class="alpha-quality"><span data-message="Audio quality">Audio quality</span> <select id="alphaQuality"><option value="low" data-message="Data saver">Data saver</option><option value="normal" data-message="Balanced">Balanced</option><option value="high" data-message="Highest available">Highest available</option></select></label>
       <p data-message="Applies to the next track. Musicy plays the available format when a source offers only one.">Applies to the next track. Musicy plays the available format when a source offers only one.</p>
-      <label class="alpha-quality"><span data-message="Network mode">Network mode</span> <select id="musicyNetworkMode"><option value="saver" data-message="Data saver (recommended)">Data saver (recommended)</option><option value="normal" data-message="Normal">Normal</option><option value="offline" data-message="Offline only">Offline only</option></select></label>
+      <label class="alpha-quality"><span data-message="Network mode">Network mode</span> <select id="musicyNetworkMode"><option value="normal" data-message="Normal">Normal</option><option value="saver" data-message="Data saver">Data saver</option><option value="offline" data-message="Offline only">Offline only</option></select></label>
       <p id="musicyNetworkDescription" role="status"></p>
       <label class="alpha-quality"><span data-message="Online cover art">Online cover art</span>
         <select id="musicyOnlineArtwork" aria-describedby="musicyArtworkDescription">
@@ -311,6 +314,10 @@
       <p id="musicyArtworkDescription" class="modal-sub" role="status"></p>
       <label><input type="checkbox" id="musicyHomeFeeds" /> <span data-message="Automatically refresh Home feeds">Automatically refresh Home feeds</span></label>
       <label><input type="checkbox" id="musicyAutomaticUpdates" /> <span data-message="Automatically check for app updates">Automatically check for app updates</span></label>
+      <label><input type="checkbox" id="musicySmartOffline" aria-describedby="smartOfflineDescription" /> <span data-message="Smart saving for frequently played songs">Smart saving for frequently played songs</span></label>
+      <p id="smartOfflineDescription" class="modal-sub" data-message="Temporarily saves eligible recordings during playback and may use Wi-Fi data.">Temporarily saves eligible recordings during playback and may use Wi-Fi data.</p>
+      <label><input type="checkbox" id="musicySmoothTransitions" aria-describedby="smoothTransitionsDescription" /> <span data-message="Smooth transitions between songs">Smooth transitions between songs</span></label>
+      <p id="smoothTransitionsDescription" class="modal-sub" data-message="Overlap is available for recordings on this device and eligible online recordings on an unmetered connection.">Overlap is available for recordings on this device and eligible online recordings on an unmetered connection.</p>
       <section id="androidUpdates" class="cache-settings" aria-labelledby="androidUpdateTitle" hidden>
         <h3 id="androidUpdateTitle" data-message="App updates">App updates</h3>
         <p id="androidInstalledVersion"></p>
@@ -324,6 +331,7 @@
         <p>Keep up to 6 searches, 8 recently played tracks, 30 recently opened albums and 30 artists. Each history item expires after 30 days.</p>
         <p>Up to 80 catalog entries and 30 temporary audio files share a 150 MB limit. They expire after 7 days. Oldest items go first when space runs out. Session audio expires after 30 minutes.</p>
         <p>Sizes show audio data or the estimated size of history and catalog metadata. Session audio uses memory. Removing history does not remove playlists, likes or downloads.</p>
+        <p data-message="Local copies can be lost if app data is cleared or the browser reclaims storage.">Local copies can be lost if app data is cleared or the browser reclaims storage.</p>
         <p id="cacheStatus" role="status"></p>
         <div id="cacheItems"></div>
       </details>
@@ -359,6 +367,7 @@
       </form>
       <p id="networkBudgetHelp" class="modal-sub" data-message="Leave blank to turn the alert off. Alerts use measured usage.">Leave blank to turn the alert off. Alerts use measured usage.</p>
       <p id="networkBudgetStatus" class="modal-sub" role="status"></p>
+      <button class="btn btn-secondary" type="button" id="refreshUsage" data-message="Refresh network usage">Refresh network usage</button>
       <button class="btn btn-secondary" type="button" id="clearUsage" data-message="Clear usage history">Clear usage history</button>
     </div>
   </dialog>

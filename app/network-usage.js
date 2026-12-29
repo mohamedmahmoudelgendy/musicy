@@ -1,3 +1,4 @@
+import { combineSignals } from './abort.js';
 import { translate } from './interface-preferences.js';
 import { privateHistoryEnabled } from './storage.js';
 import { networkMode } from './network-policy.js';
@@ -157,6 +158,9 @@ export function bindNetworkUsage() {
   let privacyEpoch = 0;
   let observedAfter = 0;
   let pendingCategories;
+  let categoryController;
+  let categoryTimer;
+  let playing = false;
   const categoryPanel = document.createElement('details');
   const categoryTitle = document.createElement('summary');
   const categoryRows = document.createElement('dl');
@@ -190,25 +194,49 @@ export function bindNetworkUsage() {
   }
 
   function sampleBackend() {
-    if (networkMode() === 'offline' || privateHistoryEnabled() || pendingCategories) return;
+    if (document.hidden || networkMode() === 'offline' || privateHistoryEnabled()) return;
+    if (pendingCategories) return pendingCategories;
     const epoch = privacyEpoch;
-    pendingCategories = fetch('/api/local-network-usage', { cache: 'no-store', signal: AbortSignal.timeout(2500) })
+    const controller = new AbortController();
+    categoryController = controller;
+    const signal = combineSignals(controller.signal, AbortSignal.timeout(2500));
+    pendingCategories = fetch('/api/local-network-usage', { cache: 'no-store', signal })
       .then(response => response.ok ? response.json() : null)
       .then(sample => {
-        if (epoch !== privacyEpoch || privateHistoryEnabled() || !sample?.session) return;
+        if (signal.aborted || epoch !== privacyEpoch || privateHistoryEnabled() || !sample?.session) return;
         for (const kind of ['metadata', 'audio']) addCategory(kind, categoryDelta(backendSample, sample, kind));
         backendSample = sample;
         if (analysis.open) renderCategories();
-      }).catch(() => {}).finally(() => { pendingCategories = undefined; });
+      }).catch(() => {}).finally(() => {
+        if (categoryController !== controller) return;
+        pendingCategories = undefined;
+        categoryController = undefined;
+      });
+    return pendingCategories;
+  }
+
+  function cancelCategorySample() {
+    categoryController?.abort();
+    categoryController = undefined;
+    pendingCategories = undefined;
+  }
+
+  function updateCategoryTimer() {
+    clearInterval(categoryTimer);
+    if (analysis.open && !document.hidden && playing && networkMode() !== 'offline' && !privateHistoryEnabled()) {
+      categoryTimer = setInterval(sampleBackend, 5000);
+    }
   }
 
   function resetCategoryObservation() {
+    cancelCategorySample();
     privacyEpoch++;
     observedAfter = performance.now();
     backendSample = undefined;
     updateSample = undefined;
     renderCategories();
-    if (analysis.open) sampleBackend();
+    if (analysis.open || playing) sampleBackend();
+    updateCategoryTimer();
   }
 
   function readDays() {
@@ -340,11 +368,26 @@ export function bindNetworkUsage() {
   });
   document.addEventListener('musicy-private-history', resetCategoryObservation);
   document.addEventListener('musicy-network-policy', () => {
-    if (networkMode() !== 'offline') sampleBackend();
+    if (networkMode() === 'offline') cancelCategorySample();
+    else if (analysis.open || playing) sampleBackend();
+    updateCategoryTimer();
   });
-  window.setInterval(() => { if (analysis.open && !document.hidden) sampleBackend(); }, 5000);
-  sampleBackend();
-  openButton.onclick = () => { render(); analysis.showModal(); sampleBackend(); };
+  document.addEventListener('musicy-playback-state', event => {
+    const next = Boolean(event.detail?.playing);
+    if (next === playing) return;
+    playing = next;
+    updateCategoryTimer();
+    cancelCategorySample();
+    sampleBackend();
+  });
+  openButton.onclick = () => {
+    render();
+    analysis.showModal();
+    sampleBackend();
+    updateCategoryTimer();
+  };
+  analysis.querySelector('#refreshUsage').onclick = () => { render(); sampleBackend(); };
+  analysis.addEventListener('close', () => { updateCategoryTimer(); cancelCategorySample(); });
   budgetInput.value = budget ?? '';
   budgetForm.onsubmit = event => {
     event.preventDefault();
@@ -368,7 +411,14 @@ export function bindNetworkUsage() {
     render();
   });
   document.addEventListener('musicy-language', render);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cancelCategorySample();
+    else {
+      render();
+      if (analysis.open || playing) sampleBackend();
+    }
+    updateCategoryTimer();
+  });
   analysis.querySelector('#clearUsage').onclick = () => {
     if (!confirm(translate('Clear Musicy’s local network usage history, including this session?'))) return;
     changeUsage(() => {

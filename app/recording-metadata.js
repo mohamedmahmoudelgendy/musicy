@@ -12,6 +12,7 @@ export function chartRecordingMetadata(row) {
     ...(videoId && { videoId, recordingId: 'recording:yt:' + videoId }),
     ...(row?.artistId && { artistId: metadataText(row.artistId) }),
     ...(row?.albumId && { albumId: metadataText(row.albumId) }),
+    ...(row?.variant && { variant: metadataText(row.variant) }),
     title: metadataText(row?.title),
     artist: metadataText(row?.artist),
     album: metadataText(row?.album),

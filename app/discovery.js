@@ -1,3 +1,5 @@
+import { chooseOfflineAudio, showOfflineSave } from './offline-audio.js';
+import { findSavedRecording } from './playback-source.js';
 import { searchKey } from './search-keys.js';
 import { libraryHistory, sameCollection, trackCollection } from './collection-history.js';
 import { loadLocalCatalog } from './local-catalog.js';
@@ -11,7 +13,8 @@ import { catalogStore } from './catalog-store.js';
 import { icon } from './vendor-ui.js';
 import { resolveChartRows, chartQueueEntries } from './chart-actions.js';
 import { isLiked } from './app-state.js';
-import { paintPlaybackIndicators } from './playback-indicator.js';
+import { paintCollectionPlayButton, paintPlaybackIndicators } from './playback-indicator.js';
+import { toggleCollectionPlayback } from './playback-queue.js';
 
 export async function discover(player, state, buildTrackRow, search, setView, { trackContextMenu, toggleLike, openPlaylistPicker } = {}) {
   const catalog = await loadLocalCatalog().catch(() => null);
@@ -106,6 +109,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
   const feeds = createChartFeedStore(feed, { ttl: refreshInterval });
   const page = document.querySelector('#viewChart');
   const title = page.querySelector('#chartTitle');
+  const countLabel = page.querySelector('#chartCount');
   const source = page.querySelector('#chartSource');
   const status = page.querySelector('#chartStatus');
   const refresh = page.querySelector('#chartRefresh');
@@ -137,13 +141,18 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
   }
   function syncChartControls() {
     const count = activeChart()?.tracks?.length || 0;
-    loadingChart = chartLoading(player.snapshot);
-    playAll.disabled = addAll.disabled = !count || !!chartJob;
-    shuffle.disabled = !!chartJob || (!player.shuffleActive && count < 2);
+    const snapshot = player.snapshot;
+    loadingChart = chartLoading(snapshot);
+    paintCollectionPlayButton(playAll, snapshot.chartOrigin?.id === selected && snapshot.playing, 'Play all', 'Pause chart');
+    playAll.disabled = !count || !!chartJob || loadingChart;
+    addAll.disabled = !count || !!chartJob;
+    shuffle.disabled = !!chartJob || loadingChart || (!player.shuffleActive && count < 2);
     shuffle.setAttribute('aria-pressed', String(player.shuffleActive));
     shuffle.classList.toggle('active', player.shuffleActive);
     cancel.hidden = !chartJob && !loadingChart;
-    page.querySelectorAll('.chart-row-action').forEach(button => { button.disabled = !!chartJob; });
+    page.querySelectorAll('.chart-row-action').forEach(button => {
+      button.disabled = !!chartJob || (loadingChart && button.hasAttribute('data-chart-play'));
+    });
     controls.setAttribute('aria-busy', String(!!chartJob || loadingChart));
   }
   function report(key, values) { setInterfaceMessage(actionStatus, key, values); }
@@ -159,7 +168,9 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
   });
   document.addEventListener('musicy-shuffle-change', syncChartControls);
   document.addEventListener('musicy-playback-state', event => {
-    if (chartLoading(event.detail) !== loadingChart) syncChartControls();
+    const snapshot = event.detail;
+    paintCollectionPlayButton(playAll, snapshot.chartOrigin?.id === selected && snapshot.playing, 'Play all', 'Pause chart');
+    if (chartLoading(snapshot) !== loadingChart) syncChartControls();
   });
   cancel.onclick = () => {
     cancelChartJob();
@@ -182,6 +193,8 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
   });
   async function runChartAction(action, index = null, expectedRow = null) {
     if (chartJob || state.activeView !== 'chart') return;
+    const snapshot = player.snapshot;
+    if (chartLoading(snapshot) && ['play', 'play-all', 'shuffle'].includes(action)) return;
     if (action === 'shuffle' && player.shuffleActive) {
       player.shuffleQueue();
       syncChartControls();
@@ -198,9 +211,14 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     if(action==='next') { player.enqueueNext(entries[index]); report('Play next'); return; }
     if(action==='add-all') { player.queueTrackList(entries, { replaceQueue: false }); report('{count} entries queued.',{count:entries.length}); return; }
     if(action==='shuffle') { player.toggleListShuffle(entries); report('{count} entries queued.',{count:entries.length}); return; }
-    if(action==='play' || action==='play-all') {
-      player.queueTrackList(entries, { startIndex: index });
-      report('{count} entries queued.',{count:entries.length});
+    if (action === 'play' || action === 'play-all') {
+      const start = () => {
+        player.queueTrackList(entries, { startIndex: index });
+        report('{count} entries queued.', { count: entries.length });
+      };
+      if (action === 'play-all') toggleCollectionPlayback(player, 'chartOrigin', chart.id, start);
+      else if (snapshot.chartOrigin?.id === chart.id && snapshot.chartOrigin.index === index) player.togglePlayPause();
+      else start();
       return;
     }
     // Catalog-backed chart entries can be saved without importing a local file.
@@ -217,9 +235,12 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     const controller = new AbortController();
     chartJob=controller; syncChartControls();
     try {
-      const result=await resolveChartRows([chart.tracks[index]], () => catalogStore.deviceLibrary(), {signal:controller.signal});
+      const reference = entries[index];
+      const saved = await findSavedRecording(reference, controller.signal,
+        { readSaved: catalogStore.savedFile, matchingSavedFiles: catalogStore.matchingSavedFiles });
+      const chosen = saved ? reference : (await resolveChartRows([chart.tracks[index]],
+        () => catalogStore.deviceLibrary(), { signal: controller.signal }))[0]?.track;
       if(controller.signal.aborted || chartJob!==controller || state.activeView!=='chart' || activeChart()?.tracks!==chart.tracks) return;
-      const chosen=result[0]?.track;
       if(!chosen){ report('Recording unavailable in Musicy.'); return; }
       if(action==='playlist') openPlaylistPicker?.(chosen);
       if(action==='like') { toggleLike?.(chosen); report(isLiked(chosen.id)?'Saved to Liked Songs.':'Removed from Liked Songs.'); }
@@ -295,6 +316,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     if (!chart) return;
     const record = feeds.get(chartFeedKey(chart));
     title.textContent = chart.providerTitle === chart.title ? chart.title : t(chart.title);
+    setInterfaceMessage(countLabel, '{count} tracks', { count: chart.tracks.length });
     source.textContent = chart.source + (chart.providerTitle && chart.providerTitle !== chart.title
       ? ' · ' + chart.providerTitle : '');
     pageCover.dataset.chartRegion = chart.key;
@@ -302,7 +324,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     setArtworkImage(pageCover.querySelector('img'), chartCoverSources(chart));
     status.textContent = feedMessage(record, chart.tracks.length, networkMode() === 'offline', Date.now(), refreshInterval);
     refresh.disabled = record.pending || networkMode() === 'offline';
-    refresh.textContent = t(record.pending ? 'Loading…' : record.error ? 'Retry' : 'Refresh');
+    setInterfaceMessage(refresh, record.pending ? 'Loading…' : record.error ? 'Retry' : 'Refresh');
     const language = document.documentElement.lang;
     syncChartControls();
     if (chart.tracks.length && renderedRows === chart.tracks && renderedLanguage === language) return;
@@ -316,10 +338,11 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
       row.dataset.chartIndex = String(index);
       row.dataset.trackId = chartTracks[index]?.id || '';
       row.dataset.trackTitle = track.title;
-      const rank = el('span', 'chart-rank', String(index + 1));
+      const rank = el('span', 'chart-rank collection-rank', String(index + 1));
       const cover = el('span', 'chart-row-cover');
       const image = el('img');
       image.alt = '';
+      image.loading = 'lazy';
       setArtworkImage(image, track.artworkUrl);
       cover.append(image);
       const info = el('div', 'chart-track-info');
@@ -338,17 +361,15 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
       play.dataset.chartPlay = '';
       play.setAttribute('aria-label', t('Play now') + ': ' + track.title);
       play.title = t('Play now');
-      play.onclick = () => {
-        if (row.getAttribute('aria-current') === 'true') {
-          player.togglePlayPause();
-        } else runChartAction('play', index, track);
-      };
+      play.onclick = () => runChartAction('play', index, track);
       const actions = () => [
         { glyph: 'play', label: 'Play now', action: () => runChartAction('play', index, track) },
         { glyph: 'queue-add', label: 'Add to queue', action: () => runChartAction('queue', index, track) },
         { glyph: 'queue-add', label: 'Play next', action: () => runChartAction('next', index, track) },
         { glyph: 'playlist-add', label: 'Add to playlist', action: () => runChartAction('playlist', index, track) },
-        { glyph: 'heart', label: 'Toggle local favorite', action: () => runChartAction('like', index, track) }
+        { glyph: 'heart', label: 'Toggle local favorite', action: () => runChartAction('like', index, track) },
+        { glyph: 'download', label: 'Save for offline', action: () => showOfflineSave([chartTracks[index]]) },
+        { glyph: 'file-audio', label: 'Attach offline audio', action: () => chooseOfflineAudio(chartTracks[index]) }
       ];
       const more = trackContextMenu?.customMoreButton(track.title, actions);
       row.append(rank, cover, info, play);
@@ -432,8 +453,22 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     refreshFavoriteReleases();
     renderReleases();
   });
-  document.addEventListener('visibilitychange', refreshDiscovery);
-  document.addEventListener('musicy-home', refreshDiscovery);
+  function syncBackgroundDiscovery() {
+    if (document.hidden || state.activeView !== 'home'
+        || decideRequest({ kind: 'metadata', trigger: 'background' }).decision !== 'allow') {
+      feeds.cancel({ onlyBackground: networkMode() !== 'offline' });
+      favoriteRequest?.controller.abort();
+    } else {
+      void refreshDiscovery();
+    }
+  }
+  document.addEventListener('visibilitychange', syncBackgroundDiscovery);
+  document.addEventListener('musicy-view-change', syncBackgroundDiscovery);
+  document.addEventListener('musicy-network-activity', syncBackgroundDiscovery);
+  document.addEventListener('musicy-home', () => {
+    const chart = chartEntries(feeds).find(entry => entry.key === 'explore');
+    if (chart) void refreshSource(chart);
+  });
   document.addEventListener('musicy-language', () => {
     if (openedMix) {
       mixTitle.textContent = t(openedMix.name);
@@ -444,17 +479,17 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     renderReleases();
   });
   document.addEventListener('musicy-network-policy', () => {
-    if (decideRequest({ kind: 'metadata', trigger: 'background' }).decision !== 'allow') {
-      feeds.cancel({ onlyBackground: networkMode() !== 'offline' });
-      favoriteRequest?.controller.abort();
-    }
+    syncBackgroundDiscovery();
     renderPersonal();
     renderCharts();
     renderReleases();
-    refreshDiscovery();
   });
   setInterval(refreshDiscovery, 60_000);
-  await refreshDiscovery();
+  if (!document.hidden && state.activeView === 'home'
+      && decideRequest({ kind: 'metadata', trigger: 'startup' }).decision === 'allow') {
+    const chart = chartEntries(feeds).find(entry => entry.key === 'explore');
+    if (chart) void refreshSource(chart);
+  }
   function activeListeners() {
     return libraryHistory('artist', state, catalog).filter(artist => artist.plays.length);
   }
@@ -486,7 +521,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
       favoriteUntil = Date.now() + refreshInterval;
       renderReleases();
     }).catch(() => {
-      if (favoriteRequest === request) favoriteUntil = Date.now() + 60_000;
+      if (favoriteRequest === request && !request.controller.signal.aborted) favoriteUntil = Date.now() + 60_000;
     }).finally(() => {
       if (favoriteRequest === request) favoriteRequest = undefined;
     });

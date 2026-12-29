@@ -10,6 +10,7 @@ export function bindSystemPlayback({ audio, player, getTrack }) {
     seek: position => {
       const { duration, seekable } = player.snapshot;
       if (seekable && Number.isFinite(position)) {
+        player.cancelTransition?.();
         audio.currentTime = Math.min(duration, Math.max(0, position / 1000));
       }
     }

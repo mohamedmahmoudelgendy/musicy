@@ -9,7 +9,7 @@ from collections import OrderedDict
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, urljoin, parse_qs
 from requests import RequestException
 import sys
 
@@ -78,6 +78,25 @@ def audio_diagnostic(query, started, stage, status, ranged, **fields):
         print(json.dumps({'audioAttempt': ids[0], 'stage': stage, 'status': status,
                           'rangeRequested': ranged, 'elapsedMs': round((time.monotonic() - started) * 1000),
                           **fields}), flush=True)
+
+
+def valid_audio_response_range(requested, status, content_range):
+    """Reject ignored or mismatched ranges before forwarding a large body."""
+    if status == 416:
+        return True
+    if not requested:
+        return status == 200
+    match = re.fullmatch(r'bytes=(\d+)-(\d*)', requested)
+    if not match:
+        return False
+    start, end = int(match[1]), match[2]
+    if end and int(end) < start:
+        return False
+    if status == 200:
+        return start == 0 and not end
+    returned = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+|\*)', content_range or '')
+    return bool(status == 206 and returned and int(returned[1]) == start
+                and int(returned[2]) >= start and (not end or int(returned[2]) <= int(end)))
 
 
 class InvalidParameter(ValueError):
@@ -182,6 +201,43 @@ class Handler(SimpleHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if path.path == '/api/authorized-download':
+                title = parameter(query, 'title', 160)
+                artist_name = parameter(query, 'artist', 160)
+                automatic = query.get('automatic') == ['1']
+                provider_id = query.get('id', [None])[0]
+                album = query.get('album', [None])[0]
+                duration = query.get('duration', [None])[0]
+                if automatic and (not provider_id or not re.fullmatch(r'[1-9][0-9]*', provider_id)):
+                    return self.send_data(400, {'error': 'Recording identity required'})
+                matches = [row for row in providers.jamendo_candidates(title, artist_name)
+                           if row.get('downloadable') and row.get('title', '').strip().casefold() == title.casefold()
+                           and row.get('artist', '').strip().casefold() == artist_name.casefold()]
+                if len(matches) != 1:
+                    return self.send_data(404, {'error': 'Authorized download unavailable'})
+                match = matches[0]
+                if ((provider_id and match.get('providerId') != provider_id)
+                        or (album and (match.get('album') or '').strip().casefold() != album.strip().casefold())
+                        or (duration and str(match.get('duration')) != duration)
+                        or (automatic and match.get('permission') != providers.SMART_DOWNLOAD_LICENSE)):
+                    return self.send_data(404, {'error': 'Authorized download unavailable'})
+                limit = (20 if automatic else 60) * 1024 * 1024
+                url = match.get('downloadUrl')
+                started = time.monotonic()
+                for _ in range(4):
+                    if not providers.jamendo_download_url({'audiodownload_allowed': True, 'audiodownload': url}):
+                        break
+                    with network_usage.stream('audio', url, allow_redirects=False, timeout=20) as response:
+                        if response.status_code in (301, 302, 303, 307, 308):
+                            url = urljoin(url, response.headers.get('Location', ''))
+                            continue
+                        content_type = response.headers.get('Content-Type', '').split(';')[0].lower()
+                        size = response.headers.get('Content-Length', '')
+                        if (response.status_code != 200 or not content_type.startswith('audio/')
+                                or not size.isdigit() or not 0 < int(size) <= limit):
+                            break
+                        return self.send_audio(response, content_type, query, started, False, no_store=True)
+                return self.send_data(502, {'error': 'Authorized download unavailable'})
             match=re.fullmatch(r'/api/youtube-audio/([A-Za-z0-9_-]{11})',path.path)
             if match:
                 quality=query.get('quality',['normal'])[0]
@@ -228,6 +284,10 @@ class Handler(SimpleHTTPRequestHandler):
                     raise InvalidParameter('provider')
                 title = parameter(query, 'title', 160)
                 artist_name = parameter(query, 'artist', 160)
+                if provider == 'jamendo' and query.get('purpose') == ['download']:
+                    return self.send_data(200, [row for row in providers.jamendo_candidates(title, artist_name)
+                                                if row['downloadable'] and (query.get('automatic') != ['1']
+                                                    or row.get('permission') == providers.SMART_DOWNLOAD_LICENSE)])
                 return self.send_data(200, providers.candidates(provider, title, artist_name))
             if path.path == '/api/global/artist-releases':
                 ids = tuple(query.get('artist', []))
@@ -317,10 +377,13 @@ class Handler(SimpleHTTPRequestHandler):
                 audio_diagnostic(query, started, 'audio-failed', None, ranged, retry=retry)
             return self.send_data(502, {'error': 'Audio unavailable'})
 
-    def send_audio(self, response, mime, query, started, ranged):
+    def send_audio(self, response, mime, query, started, ranged, no_store=False):
         status = response.status_code
+        if not valid_audio_response_range(self.headers.get('Range'), status, response.headers.get('Content-Range')):
+            audio_diagnostic(query, started, 'range-rejected', status, ranged)
+            return self.send_data(502, {'error': 'Audio source does not support the requested range'})
         self.send_response(status)
-        self.send_header('Cache-Control', 'no-store' if status == 416 else 'private, max-age=1800')
+        self.send_header('Cache-Control', 'no-store' if no_store or status == 416 else 'private, max-age=1800')
         for key in ('Content-Range', 'Accept-Ranges'):
             if key in response.headers:
                 self.send_header(key, response.headers[key])
@@ -333,13 +396,19 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header('Content-Length', '0')
         self.end_headers()
         if status != 416:
+            forwarded = 0
             try:
-                for chunk in response.iter_content(65536):
+                for chunk in response.iter_content(16384):
                     self.wfile.write(chunk)
+                    forwarded += len(chunk)
+                audio_diagnostic(query, started, 'body-complete', status, ranged, bytesForwarded=forwarded)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
+                audio_diagnostic(query, started, 'client-disconnected', status, ranged, bytesForwarded=forwarded)
             except RequestException:
                 # Headers are committed. End the incomplete stream at this point.
                 self.close_connection = True
-                audio_diagnostic(query, started, 'body-failed', status, ranged)
+                audio_diagnostic(query, started, 'body-failed', status, ranged, bytesForwarded=forwarded)
 
 if __name__=='__main__':
     ThreadingHTTPServer(('127.0.0.1',41735),Handler).serve_forever()

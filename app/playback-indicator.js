@@ -7,12 +7,30 @@ export { matchesChartOccurrence };
 
 let activeRows = new Set();
 
+export function paintCollectionPlayButton(button, playing, playLabel, pauseLabel) {
+  const message = playing ? pauseLabel : playLabel;
+  const glyph = playing ? 'pause' : 'play';
+  const label = t(message);
+  if (button.dataset.label !== message) button.dataset.label = button.dataset.tooltip = message;
+  if (button.title !== label) {
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  }
+  if (button.dataset.icon !== glyph) {
+    button.dataset.icon = glyph;
+    button.replaceChildren(icon(glyph, { filled: true }));
+  }
+}
+
 function rowsFor(snapshot) {
   const selectors = [];
   if (snapshot.uid) selectors.push('[data-queue-uid="' + CSS.escape(snapshot.uid) + '"]');
   if (snapshot.chartOrigin) {
     const { id, index } = snapshot.chartOrigin;
     selectors.push('[data-chart-id="' + CSS.escape(id) + '"][data-chart-index="' + index + '"]');
+  } else if (snapshot.playlistOrigin) {
+    const { id, occurrenceId } = snapshot.playlistOrigin;
+    selectors.push('[data-playlist-origin="' + CSS.escape(id) + '"][data-playlist-occurrence="' + CSS.escape(occurrenceId) + '"]');
   } else if (snapshot.id) selectors.push('[data-chart-index][data-track-id="' + CSS.escape(snapshot.id) + '"]');
   return selectors.length ? document.querySelectorAll(selectors.join(',')) : [];
 }
@@ -46,6 +64,11 @@ function paintRow(row, active, snapshot) {
       unavailable.textContent = '';
       delete unavailable.dataset.message;
     }
+  }
+  const playlistButton = row.querySelector('[data-playlist-play]');
+  if (playlistButton) {
+    playlistButton.disabled = playlistButton.dataset.unplayable === 'true' || (active && loading);
+    updateTrackPlayButton(playlistButton, playing);
   }
   const queueButton = row.querySelector('[data-queue-play]');
   if (queueButton) updateTrackPlayButton(queueButton, playing);

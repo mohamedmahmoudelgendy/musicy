@@ -234,3 +234,6 @@
   background: var(--bg-elevated);
   color: var(--text-main);
 }
+
+.offline-save-dialog { width: min(440px, calc(100% - 32px)); }
+.offline-save-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
