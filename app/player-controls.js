@@ -5,8 +5,47 @@ import { bindSystemPlayback } from './system-playback.js';
 import { formatTime, updateRangeFill } from './ui-elements.js';
 import { bindWindowsTransport } from './windows-transport.js';
 import { mobilePlayerQuery } from './mobile-player.js';
-import { showAlbumatyPlaybackError, updatePlayPauseUI, updateRepeatUI } from './player-view.js';
+import { updatePlayPauseUI, updateRepeatUI } from './player-view.js';
 import { icon } from './vendor-ui.js';
+import { translate as t } from './interface-preferences.js';
+import { isCatalogTrack } from './catalog.js';
+
+// WeakMap avoids keeping buttons alive after a virtualized/search list rerenders.
+const listShuffleButtons = new WeakMap();
+
+function updateListShuffleButton(button) {
+  const entry = listShuffleButtons.get(button);
+  if (!entry) return;
+  const { player, getTracks } = entry;
+  const active = player.shuffleActive;
+  const tracks = getTracks() || [];
+  const local = tracks.filter(track => track?.sourceType === 'device' &&
+    isCatalogTrack(track) && track.playable !== false);
+  button.disabled = !active && local.length < 2;
+  button.setAttribute('aria-pressed', String(active));
+  const description = t(active ? 'Restore upcoming order' : 'Shuffle local tracks');
+  button.title = description;
+  button.setAttribute('aria-label', description);
+}
+
+export function refreshListShuffleButtons() {
+  document.querySelectorAll('[data-list-shuffle]').forEach(updateListShuffleButton);
+}
+
+export function createListShuffleButton(player, getTracks) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'icon-btn icon-action collection-tool';
+  button.dataset.listShuffle = '';
+  button.append(icon('shuffle'));
+  listShuffleButtons.set(button, { player, getTracks });
+  button.addEventListener('click', () => {
+    player.toggleListShuffle(getTracks());
+    refreshListShuffleButtons();
+  });
+  updateListShuffleButton(button);
+  return button;
+}
 
 export function updateVolumeUI() {
   els.volumeSlider.value = String(state.volume);
@@ -51,6 +90,19 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
   bindWindowsTransport(els.prevBtn, els.playPauseBtn, els.nextBtn);
   bindSystemPlayback({ audio: els.audioEl, player, getTrack: () => state.queue[state.currentIndex] });
   els.playerShuffleBtn.addEventListener('click', () => player.shuffleQueue());
+  function updateShuffleControls() {
+    const active = player.shuffleActive;
+    els.playerShuffleBtn.disabled = !active && !player.canShuffleUpcoming;
+    els.playerShuffleBtn.setAttribute('aria-pressed', String(active));
+    const label = t(active ? 'Restore upcoming order' : 'Shuffle upcoming queue');
+    els.playerShuffleBtn.setAttribute('aria-label', label);
+    els.playerShuffleBtn.title = label;
+    refreshListShuffleButtons();
+  }
+  for (const event of ['musicy-transport', 'musicy-shuffle-change', 'musicy-language']) {
+    document.addEventListener(event, updateShuffleControls);
+  }
+  updateShuffleControls();
   bindFullscreen(els.fullscreenBtn);
 
   els.deckLikeBtn.addEventListener('click', () => {
@@ -76,11 +128,12 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
   });
   els.seekSlider.addEventListener('change', () => {
     const t = Number(els.seekSlider.value);
-    if (Number.isFinite(t)) {
+    if (Number.isFinite(t) && player.snapshot.seekable) {
       els.audioEl.currentTime = t;
       persist(t);
     }
     isSeeking = false;
+    player.notifyPlaybackState('seek');
   });
 
   els.volumeSlider.addEventListener('input', () => {
@@ -98,41 +151,38 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
     persist();
   });
 
-  // Audio Events
-  els.audioEl.addEventListener('play', () => updatePlayPauseUI(true));
-  els.audioEl.addEventListener('pause', () => {
-    updatePlayPauseUI(false);
-    persist();
-  });
-  els.audioEl.addEventListener('ended', () => player.playNext(true));
-  els.audioEl.addEventListener('error', () => {
-    const track = state.queue[state.currentIndex];
-    if (!player.isLoading && !player.recoverPlayback() && track) showAlbumatyPlaybackError(track);
-  });
-  els.audioEl.addEventListener('loadedmetadata', () => {
-    const dur = els.audioEl.duration;
-    if (Number.isFinite(dur) && dur > 0) {
-      els.seekSlider.max = String(dur);
-      els.durationLabel.textContent = formatTime(dur);
-      updateRangeFill(els.seekSlider);
+  let selection;
+  let playing;
+  document.addEventListener('musicy-playback-state', ({ detail: snapshot }) => {
+    const { uid, position, duration } = snapshot;
+    if (selection !== uid || snapshot.loading) isSeeking = false;
+    if (playing !== snapshot.playing || selection !== uid) {
+      playing = snapshot.playing;
+      updatePlayPauseUI(playing);
     }
-  });
-  els.audioEl.addEventListener('timeupdate', () => {
+    selection = uid;
     if (isSeeking) return;
-    const cur = els.audioEl.currentTime || 0;
-    const dur = els.audioEl.duration;
-    if (Number.isFinite(dur) && dur > 0) {
-      els.seekSlider.max = String(dur);
-      els.durationLabel.textContent = formatTime(dur);
-    }
-    els.seekSlider.value = String(cur);
+    els.seekSlider.disabled = !snapshot.seekable;
+    els.seekSlider.max = String(duration || 100);
+    els.seekSlider.value = String(position);
+    els.currentTimeLabel.textContent = formatTime(position);
+    els.durationLabel.textContent = formatTime(duration);
     updateRangeFill(els.seekSlider);
-    els.currentTimeLabel.textContent = formatTime(cur);
-    if (Date.now() - lastSavedPos > 10000) {
+    if (snapshot.reason === 'timeupdate' && els.audioEl.src && !snapshot.loading
+        && Date.now() - lastSavedPos > 10000) {
       lastSavedPos = Date.now();
-      saveResumePosition(state.queue[state.currentIndex], cur);
+      saveResumePosition(state.queue[state.currentIndex], position);
     }
   });
+  for (const event of ['play', 'playing', 'pause', 'seeking', 'seeked', 'loadedmetadata',
+    'durationchange', 'timeupdate', 'emptied', 'waiting', 'stalled', 'canplay']) {
+    els.audioEl.addEventListener(event, () => {
+      player.notifyPlaybackState(event);
+      if (event === 'pause' && !player.isLoading) persist();
+    });
+  }
+  els.audioEl.addEventListener('ended', () => player.handleAudioEnded());
+  els.audioEl.addEventListener('error', () => player.handleAudioError());
 
   document.addEventListener('keydown', (e) => {
     const control = e.target instanceof Element

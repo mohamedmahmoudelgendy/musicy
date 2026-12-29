@@ -3,6 +3,7 @@ import { isCatalogTrack } from './catalog.js';
 const APP_STATE_KEY = 'sonora_music_state_v2';
 const RESUME_KEY = 'musicy_resume_v1';
 const PRIVATE_HISTORY_KEY = 'musicy-private-history';
+export const HISTORY_AGE = 30 * 24 * 60 * 60 * 1000;
 let historyRevision = 0;
 export const privateHistoryRevision = () => historyRevision;
 

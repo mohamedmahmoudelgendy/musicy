@@ -13,10 +13,12 @@ import { installNetworkPolicy, networkMode } from './network-policy.js';
 import { createLibraryView } from './library-view.js';
 import { bindLibraryTools } from './library-tools.js';
 import { Playback } from './playback.js';
+import { paintPlaybackIndicators } from './playback-indicator.js';
 import { bindPlayerControls, updateVolumeUI } from './player-controls.js';
 import { createPlaylistDialogs } from './playlist-dialogs.js';
 import { bindQueueControls, renderQueues } from './queue-view.js';
 import { trackArtist } from './search-track-row.js';
+import { createSearchHistory } from './search-history.js';
 import { createSearchView } from './search-view.js';
 import { loadSavedAppState, privateHistoryEnabled, reconcileDeviceTracks } from './storage.js';
 import { createSleepTimer } from './sleep-timer.js';
@@ -26,10 +28,26 @@ import { refreshArtworkImages } from './ui-elements.js';
 import * as playerView from './player-view.js';
 
 installNetworkPolicy();
+document.addEventListener('musicy-playback-state', event => paintPlaybackIndicators(event.detail));
+let skippedNoticeTimer;
+document.addEventListener('musicy-track-skipped', event => {
+  let notice = document.getElementById('playbackSkipNotice');
+  if (!notice) {
+    notice = document.createElement('p');
+    notice.id = 'playbackSkipNotice';
+    notice.className = 'account-sync-notice';
+    notice.setAttribute('role', 'status');
+    document.body.append(notice);
+  }
+  notice.textContent = `${event.detail.title} · ${'Recording unavailable. Skipping to next track.'}`;
+  notice.hidden = false;
+  clearTimeout(skippedNoticeTimer);
+  skippedNoticeTimer = setTimeout(() => { notice.hidden = true; }, 5000);
+});
 
 const sleepTimer = createSleepTimer({
   selected: () => state.queue[state.currentIndex]?.uid || state.queue[state.currentIndex]?.id,
-  pause: () => els.audioEl.pause()
+  pause: () => player.pausePlayback()
 });
 
 const player = new Playback({
@@ -42,19 +60,7 @@ const player = new Playback({
   beforeTrackEnd: () => sleepTimer.poll(true),
   sleepSetting: () => sleepTimer.getSetting(),
   sleepHandoff: () => sleepTimer.clear(),
-  loadTrack: async (track, signal) => {
-    if (networkMode() !== 'offline') return resolveRecording(track, signal);
-    const { catalogStore } = await import('./catalog-store.js');
-    const { loadLocalCatalog } = await import('./local-catalog.js');
-    const catalog = await loadLocalCatalog().catch(() => null);
-    const ids = new Set([track.recordingId, catalog?.recording(track.id)?.recordingId, 'recording:' + track.id].filter(Boolean));
-    for (const id of ids) {
-      const stored = await catalogStore.file(id).catch(() => null);
-      signal.throwIfAborted();
-      if (stored?.blob && !stored.temporary) return stored;
-    }
-    throw new DOMException('Offline-only mode: attach or import a local audio file first.', 'NotAllowedError');
-  }
+  loadTrack: resolveRecording
 });
 
 const trackContextMenu = createTrackContextMenu({ player, toggleLike, openPlaylistPicker });
@@ -73,7 +79,8 @@ function placeSearchForm() {
 placeSearchForm();
 mobileLayout.addEventListener('change', placeSearchForm);
 
-const search = createSearchView({ buildTrackRow: trackViews.buildTrackRow, player, setView, saveAlbum });
+const searchHistory = createSearchHistory();
+const search = createSearchView({ buildTrackRow: trackViews.buildTrackRow, player, setView, saveAlbum, searchHistory });
 document.addEventListener('alpha-artist', event => {
   const artist = trackArtist(event.detail,search.catalog());
   if (artist) search.openArtist(artist);
@@ -94,7 +101,7 @@ function openPlaylistPicker(track) {
 bindQueueControls(player);
 document.addEventListener('musicy-language', () => renderQueues(player, trackContextMenu));
 bindPlayerControls(player, { toggleLike, openPlaylistPicker });
-bindMobilePlayer({ audio: els.audioEl, openQueue: () => {
+bindMobilePlayer({ openQueue: () => {
   setView('queue');
   els.mainStage.focus({ preventScroll: true });
 } });
@@ -103,6 +110,7 @@ function setView(viewName, playlistId = null) {
   const updateSidebar = state.activeView === 'playlist' || viewName === 'playlist';
   if (state.activeView !== viewName || playlistId !== null) els.mainStage.scrollTop = 0;
   state.activeView = viewName;
+  document.dispatchEvent(new CustomEvent('musicy-view-change', { detail: viewName }));
   if (playlistId) state.activePlaylistId = playlistId;
   els.appShell.setAttribute('data-view', viewName);
 
@@ -217,7 +225,7 @@ function renderHomeShortcuts() {
   renderMobileHome(els.mobileHomeTiles, state, setView, track => {
     player.playTrackImmediately(track);
     if (mobileLayout.matches) document.getElementById('mobilePlayerOpenBtn').click();
-  });
+  }, trackContextMenu);
 }
 
 function renderAllCollections() {
@@ -358,7 +366,7 @@ setInterval(expireHistory, 60_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) expireHistory(); });
 bindPreferences({
   recentTracks: () => state.recentTracks, removeRecentTrack,
-  recentSearches: search.historyItems, removeRecentSearch: search.removeHistoryEntry
+  recentSearches: searchHistory.items, removeRecentSearch: searchHistory.remove
 });
 bindLibraryTools(els.audioEl, sleepTimer);
 const notice=document.querySelector('#alphaNotice');
@@ -411,5 +419,6 @@ init().then(async () => {
   const catalog = await loadLocalCatalog().catch(() => null);
   migrateListeningHistory(state.recentTracks, catalog);
   const { discover } = await import('./discovery.js');
-  await discover(player, state, trackViews.buildTrackRow, album => search.openFromLibrary('album', album), setView);
+  await discover(player, state, trackViews.buildTrackRow, album => search.openFromLibrary('album', album), setView,
+    { trackContextMenu, toggleLike, openPlaylistPicker });
 });

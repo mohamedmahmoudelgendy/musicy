@@ -1,4 +1,4 @@
-import { withTimeout } from './abort.js';
+import { waitForAbortable, withTimeout } from './abort.js';
 import { cachedListeningAudio } from './listening-cache.js';
 
 
@@ -26,7 +26,7 @@ export async function chooseRecordingAudio(audio, details, signal) {
   const iterator = details.iterator ||= (details.sources[Symbol.asyncIterator]?.() || details.sources[Symbol.iterator]());
   while (true) {
     signal.throwIfAborted();
-    const {value: source, done} = await iterator.next();
+    const {value: source, done} = await waitForAbortable(iterator.next(), signal);
     if (done) break;
     if (details.forDownload && source.downloadable === false) continue;
     signal.throwIfAborted();

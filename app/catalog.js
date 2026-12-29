@@ -9,7 +9,10 @@ export function isAlbumatyTrack(track) {
   return track?.sourceType === 'albumaty' && ALBUMATY_TRACK_ID.test(track.id);
 }
 
+import { isChartReference } from './chart-actions.js';
+
 export function isCatalogTrack(track) {
+  if (isChartReference(track)) return true;
   return (track?.sourceType==='audius' && /^au-[a-zA-Z0-9]+$/.test(track.id)) || (track?.sourceType==='mbcatalog' && /^musicbrainz-[a-f0-9-]{36}$/.test(track.id)) || (track?.sourceType === 'device' && /^device-[\w-]+$/.test(track.id)) || (track?.sourceType === "ytmusic" && /^yt-[A-Za-z0-9_-]{11}$/.test(track.id)) || isAlbumatyTrack(track) || (track?.sourceType === 'official' &&
     /^musicbrainz-[a-f0-9-]{36}$/.test(track.id));
 }

@@ -14,10 +14,12 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
   const triggers = new WeakMap();
   const deviceEditor = createDeviceEditor();
   const menu = el('div', 'track-context-menu');
+  menu.id = 'musicy-track-context-menu';
   menu.setAttribute('role', 'menu');
   menu.hidden = true;
   document.body.append(menu);
   let returnFocus;
+  let activeTrigger;
   let preparingLocal = false;
   const localStatus = el('p', 'account-sync-notice');
   localStatus.setAttribute('role', 'status');
@@ -69,11 +71,13 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
     if (menu.hidden) return;
     menu.hidden = true;
     menu.replaceChildren();
+    activeTrigger?.setAttribute('aria-expanded', 'false');
+    activeTrigger = undefined;
     if (restoreFocus && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     returnFocus = undefined;
   }
 
-  function addAction(glyph, label, action) {
+  function addAction(glyph, label, action, disabled = false) {
     const button = el('button', 'track-context-action', icon(glyph));
     const text = el('span');
     setInterfaceMessage(text, label);
@@ -81,26 +85,48 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
     button.type = 'button';
     button.tabIndex = -1;
     button.setAttribute('role', 'menuitem');
-    button.addEventListener('click', () => {
+    if (disabled) button.setAttribute('aria-disabled', 'true');
+    button.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (disabled) return;
       close(true);
-      action();
+      try {
+        const result = action();
+        result?.catch?.(error => announceLocal(error?.message || 'Could not complete this action.'));
+      } catch (error) {
+        announceLocal(error?.message || 'Could not complete this action.');
+      }
     });
     menu.append(button);
   }
 
-  function positionAt(x, y) {
+  function positionAt(x, y, anchor = null) {
+    const viewport = window.visualViewport;
+    const left = viewport?.offsetLeft || 0;
+    const top = viewport?.offsetTop || 0;
+    const availableWidth = viewport?.width || document.documentElement.clientWidth;
+    const availableHeight = viewport?.height || document.documentElement.clientHeight;
+    menu.style.maxWidth = `${Math.max(1, availableWidth - EDGE_GAP * 2)}px`;
+    menu.style.maxHeight = `${Math.max(1, availableHeight - EDGE_GAP * 2)}px`;
     const { offsetWidth: width, offsetHeight: height } = menu;
-    const clamp = (coordinate, size, available) => Math.max(EDGE_GAP, Math.min(coordinate, available - size - EDGE_GAP));
-    menu.style.left = `${clamp(x, width, document.documentElement.clientWidth)}px`;
-    menu.style.top = `${clamp(y, height, document.documentElement.clientHeight)}px`;
+    if (anchor) {
+      x = document.documentElement.dir === 'rtl' ? anchor.left : anchor.right - width;
+      y = anchor.bottom + height + EDGE_GAP <= top + availableHeight ? anchor.bottom : anchor.top - height;
+    }
+    const clamp = (coordinate, size, origin, available) =>
+      Math.max(origin + EDGE_GAP, Math.min(coordinate, origin + available - size - EDGE_GAP));
+    menu.style.left = `${clamp(x, width, left, availableWidth)}px`;
+    menu.style.top = `${clamp(y, height, top, availableHeight)}px`;
   }
 
   function open(event, keyboard = false) {
     const clicked = event.target instanceof Element ? event.target : null;
     const target = clicked?.closest(TRIGGER);
     const entry = triggers.get(target);
-    const track = entry?.getTrack();
-    if (!isCatalogTrack(track)) {
+    const track = entry?.getTrack?.();
+    const custom = Boolean(entry?.getActions);
+    if (!custom && !isCatalogTrack(track)) {
       close();
       return;
     }
@@ -109,30 +135,42 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
     close();
     const surface = clicked.closest('dialog[open]') || document.body;
     if (menu.parentElement !== surface) surface.append(menu);
-    returnFocus = clicked.closest('button:not(:disabled)') || target.querySelector('button:not(:disabled)');
-    menu.setAttribute('aria-label', `Actions for ${track.title}`);
-    addAction('play', 'Play now', entry.play || (() => player.playTrackImmediately(track)));
-    addAction('queue-add', 'Add to queue', () => player.enqueueTrack(track, false));
-    addAction('queue-add', 'Play next', () => player.enqueueNext(track));
-    if (isCatalogTrack(track)) {
-      addAction('playlist-add', 'Add to playlist', () => openPlaylistPicker(track));
-      const liked = isLiked(track.id);
-      addAction(liked ? 'check-circle' : 'heart', liked ? 'Remove from Liked Songs' : 'Save to Liked Songs', () => toggleLike(track));
-    }
-    if (track.sourceType === 'device') {
-      if (window.MusicyLocalPlayback) {
-        addAction('play', 'Play in Android background', () => playLocalInBackground(track));
+    activeTrigger = target.matches('.track-more-btn') ? target : target.querySelector('.track-more-btn');
+    returnFocus = activeTrigger || clicked.closest('button:not(:disabled)') || target.querySelector('button:not(:disabled)');
+    menu.setAttribute('aria-label', `${translate('More actions')}: ${custom ? entry.getTitle() : track.title}`);
+    if (custom) {
+      for (const {glyph, label, action, disabled} of entry.getActions() || []) {
+        if (typeof action === 'function') addAction(glyph || 'more', label, action, disabled);
       }
-      addAction('file-audio', 'Edit local track details', () => deviceEditor.open(track));
-      addAction('trash', 'Delete imported copy', () => deviceEditor.open(track, true));
     } else {
-      addAction('file-audio', 'Attach offline audio', () => chooseOfflineAudio(track));
+      const actOnTrack = action => () => {
+        const current = entry.getTrack();
+        if (isCatalogTrack(current)) return action(current);
+      };
+      const unavailable = track.playable === false;
+      addAction('play', 'Play now', actOnTrack(entry.play || (item => player.playTrackImmediately(item))), unavailable);
+      addAction('queue-add', 'Add to queue', actOnTrack(item => player.enqueueTrack(item, false)), unavailable);
+      addAction('queue-add', 'Play next', actOnTrack(item => player.enqueueNext(item)), unavailable);
+      addAction('playlist-add', 'Add to playlist', actOnTrack(openPlaylistPicker));
+      const liked = isLiked(track.id);
+      addAction(liked ? 'check-circle' : 'heart', liked ? 'Remove from Liked Songs' : 'Save to Liked Songs', actOnTrack(toggleLike));
+      if (track.sourceType === 'device') {
+        if (window.MusicyLocalPlayback) {
+          addAction('play', 'Play in Android background', actOnTrack(playLocalInBackground), unavailable);
+        }
+        addAction('file-audio', 'Edit local track details', actOnTrack(item => deviceEditor.open(item)));
+        addAction('trash', 'Delete imported copy', actOnTrack(item => deviceEditor.open(item, true)));
+      } else if (track.sourceType !== 'chart-local') {
+        addAction('file-audio', 'Attach offline audio', actOnTrack(chooseOfflineAudio));
+      }
+      if (entry.remove) addAction('close', entry.removeLabel || 'Remove from queue', actOnTrack(entry.remove));
     }
-    if (entry.remove) addAction('close', 'Remove from queue', entry.remove);
 
+    if (!menu.firstElementChild) { activeTrigger = undefined; returnFocus = undefined; return; }
     menu.hidden = false;
-    const anchor = (returnFocus || target).getBoundingClientRect();
-    positionAt(keyboard ? anchor.left : event.clientX, keyboard ? anchor.bottom : event.clientY);
+    menu.scrollTop = 0;
+    activeTrigger?.setAttribute('aria-expanded', 'true');
+    positionAt(event.clientX, event.clientY, keyboard ? (returnFocus || target).getBoundingClientRect() : null);
     menu.firstElementChild.focus({ preventScroll: true });
   }
 
@@ -179,28 +217,62 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
   });
 
   document.addEventListener('pointerdown', (event) => {
-    if (!menu.contains(event.target)) close();
+    if (!menu.contains(event.target) && !activeTrigger?.contains(event.target)) close();
   }, true);
   document.addEventListener('focusin', (event) => {
-    if (!menu.contains(event.target)) close();
+    if (!menu.contains(event.target) && !activeTrigger?.contains(event.target)) close();
   });
   document.addEventListener('scroll', (event) => {
-    if (!menu.contains(event.target)) close();
+    if (!menu.contains(event.target)) close(menu.contains(document.activeElement));
   }, true);
-  window.addEventListener('resize', () => close());
+  window.addEventListener('resize', () => close(true));
+  window.visualViewport?.addEventListener('resize', () => close(true));
+  window.visualViewport?.addEventListener('scroll', () => close(true));
   window.addEventListener('blur', () => close());
 
-  function moreButton(track) {
-    const button = el('button', 'icon-btn track-more-btn', icon('more'));
+  function labelMoreButton(button, entry) {
+    const title = entry.getTitle?.() || entry.getTrack?.()?.title || '';
+    const label = translate('More actions');
+    button.title = label;
+    button.setAttribute('aria-label', title ? `${label}: ${title}` : label);
+  }
+
+  function makeMoreButton(entry) {
+    const button = el('button', 'icon-btn icon-action track-more-btn', icon('more'));
     button.type = 'button';
+    button.dataset.trackMenu = '';
     button.dataset.tooltip = 'More actions';
-    button.title = translate('More actions');
-    button.setAttribute('aria-label', `More actions for ${track.title}`);
     button.setAttribute('aria-haspopup', 'menu');
-    attach(button, () => track);
-    button.addEventListener('click', event => { event.stopPropagation(); open(event, true); });
+    button.setAttribute('aria-controls', menu.id);
+    button.setAttribute('aria-expanded', 'false');
+    triggers.set(button, entry);
+    labelMoreButton(button, entry);
+    button.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!menu.hidden && activeTrigger === button) close(true);
+      else open(event, true);
+    });
     return button;
   }
 
-  return { attach, moreButton };
+  function moreButton(trackOrGetter, options = {}) {
+    const getTrack = typeof trackOrGetter === 'function' ? trackOrGetter : () => trackOrGetter;
+    return makeMoreButton({ getTrack, ...options });
+  }
+
+  function customMoreButton(titleOrGetter, actionsOrGetter) {
+    const getTitle = typeof titleOrGetter === 'function' ? titleOrGetter : () => titleOrGetter;
+    const getActions = typeof actionsOrGetter === 'function' ? actionsOrGetter : () => actionsOrGetter;
+    return makeMoreButton({getTitle, getActions});
+  }
+
+  document.addEventListener('musicy-language', () => {
+    close(true);
+    for (const button of document.querySelectorAll('.track-more-btn')) {
+      const entry = triggers.get(button);
+      if (entry) labelMoreButton(button, entry);
+    }
+  });
+  return { attach, moreButton, customMoreButton };
 }

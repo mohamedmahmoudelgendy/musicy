@@ -1,0 +1,31 @@
+{
+  "providerSong": {
+    "videoId": "Fixture0001",
+    "title": "مقطع تجريبي",
+    "artists": [{"name": "فنان تجريبي", "id": "UCfixture"}],
+    "album": {"name": "Fixture Collection", "id": "MPREfixture"},
+    "duration_seconds": 165
+  },
+  "catalogTrack": {
+    "id": "yt-Fixture0001",
+    "recordingId": "recording:yt:Fixture0001",
+    "videoId": "Fixture0001",
+    "title": "مقطع تجريبي",
+    "artist": "فنان تجريبي",
+    "artistId": "artist:yt:UCfixture",
+    "album": "Fixture Collection",
+    "albumId": "yt-MPREfixture",
+    "duration": 165,
+    "artworkUrl": "",
+    "sourceType": "ytmusic",
+    "sourceLabel": "YouTube Music"
+  },
+  "legacyTrack": {
+    "title": "Legacy Fixture",
+    "artist": "Fixture Artist"
+  },
+  "chartTitles": {
+    "EG": "Trending 20 Egypt",
+    "ZZ": "Daily Top Music Videos Global"
+  }
+}

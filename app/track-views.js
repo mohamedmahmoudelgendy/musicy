@@ -15,14 +15,15 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
     return state.queue[state.currentIndex]?.id === track.id && !els.audioEl.paused && !els.audioEl.ended;
   }
 
-  function bindTrackPlayback(container, track, className, onChoose) {
+  function bindTrackPlayback(container, track, className, onChoose, playFromList) {
     const isCurrent = () => state.queue[state.currentIndex]?.id === track.id;
     const activate = () => {
       if (track.playable === false) return;
       onChoose?.(track);
-      if (isCurrent()) player.togglePlayPause();
+      if (isCurrent() && !playFromList) player.togglePlayPause();
       else {
-        player.playTrackImmediately(track);
+        if (playFromList) playFromList();
+        else player.playTrackImmediately(track);
         if (matchMedia('(max-width: 819px)').matches) document.getElementById('mobilePlayerOpenBtn').click();
       }
     };
@@ -56,7 +57,8 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
 
   function buildTrackCard(track) {
     const card = el('div', 'media-card');
-    trackContextMenu.attach(card, () => track);
+    const menuOptions = { play: item => player.playTrackImmediately(item) };
+    trackContextMenu.attach(card, () => track, menuOptions);
     const art = el('div', 'card-art');
     art.style.background = track.accent || 'linear-gradient(135deg, #0d9488, #1e293b)';
     addTrackArtwork(art, track);
@@ -72,21 +74,23 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
 
     const footer = el('div', 'card-footer');
     const actions = el('div', 'card-actions');
-    actions.append(...libraryButtons(track), queueButton(track), trackContextMenu.moreButton(track));
+    actions.append(...libraryButtons(track), queueButton(track), trackContextMenu.moreButton(track, menuOptions));
     footer.append(actions);
 
     card.append(art, info, footer);
     return card;
   }
 
-  function buildTrackRow(track, { onRemoveFromContext = null, artworkFallback = true, renderCredits, onChoose } = {}) {
+  function buildTrackRow(track, { onRemoveFromContext = null, artworkFallback = true, renderCredits, onChoose, playFromList } = {}) {
     const row = el('div', 'track-row');
-    trackContextMenu.attach(row, () => track);
+    const menuOptions = { play: item => { onChoose?.(item); if (playFromList) playFromList(); else player.playTrackImmediately(item); },
+      ...(onRemoveFromContext ? { remove: onRemoveFromContext, removeLabel: 'Remove from playlist' } : {}) };
+    trackContextMenu.attach(row, () => track, menuOptions);
     row.dataset.trackId = track.id;
     if (track.recordingId) row.dataset.recordingId = track.recordingId;
     row.classList.toggle('playing', isTrackPlaying(track));
 
-    const playBtn = bindTrackPlayback(row, track, 'row-play-btn', onChoose);
+    const playBtn = bindTrackPlayback(row, track, 'row-play-btn', onChoose, playFromList);
 
     const art = el('div', 'row-art');
     art.style.background = track.accent || 'linear-gradient(135deg, #1e293b, #0f172a)';
@@ -110,7 +114,7 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
     const dur = el('span', 'row-duration', track.duration ? formatTime(track.duration) : '');
 
     const actions = el('div', 'row-actions');
-    actions.append(...libraryButtons(track), queueButton(track), trackContextMenu.moreButton(track));
+    actions.append(...libraryButtons(track), queueButton(track), trackContextMenu.moreButton(track, menuOptions));
 
     if (onRemoveFromContext) {
       actions.append(iconButton('close', `Remove ${track.title} from playlist`, onRemoveFromContext));

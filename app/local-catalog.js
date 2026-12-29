@@ -330,6 +330,9 @@ export class LocalCatalog {
 }
 
 let opening;
+let loadedCatalog;
+export const getLoadedLocalCatalog = () => loadedCatalog;
+
 export function loadLocalCatalog() {
   opening ??= Promise.all([
     import('./catalog-sqlite.js'),
@@ -342,7 +345,8 @@ export function loadLocalCatalog() {
     const catalog = new LocalCatalog(new sqlite.oo1.DB(':memory:'), seed);
     for (const { id, directory } of cached) catalog.rememberDirectory(id, directory, false);
     document.addEventListener('musicy-catalog-evicted', event => catalog.forgetCachedDirectories(event.detail));
-    return catalog;
+    loadedCatalog = catalog;
+    return loadedCatalog;
   });
   return opening;
 }

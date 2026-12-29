@@ -1,5 +1,5 @@
 from unittest import TestCase, mock
-import alpha_server as server
+import catalog_service as server
 
 
 class TestArtistPages(TestCase):

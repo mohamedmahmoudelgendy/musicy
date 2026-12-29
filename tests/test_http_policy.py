@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 
-from alpha_server import Handler, picture
+from alpha_server import Handler
+from catalog_service import picture
 
 
 class QuietHandler(Handler):
@@ -69,7 +70,7 @@ class LocalServerPolicyTest(unittest.TestCase):
             '/api/global/artist/artist-id?cursor=short',
             '/api/global/songs/artist-id?offset=-1',
         )
-        with patch('alpha_server.search', return_value={'fixture': True}) as search:
+        with patch('catalog_service.search', return_value={'fixture': True}) as search:
             with patch('alpha_server.providers.identity') as identity:
                 for url in invalid:
                     expected = 404 if 'unknown' in url else 400

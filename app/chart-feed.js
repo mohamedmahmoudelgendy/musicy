@@ -1,6 +1,7 @@
 // Chart UI state contains metadata only, not media URLs or audio data.
 import { interfaceLanguage, translate as t } from './interface-preferences.js';
 import { chartArtworkUrl } from './chart-artwork.js';
+import { chartRecordingMetadata } from './recording-metadata.js';
 const ROUTES = {
   explore: '/api/global/explore',
   EG: '/api/global/browse?section=charts&key=EG',
@@ -19,10 +20,7 @@ export const CHARTS = Object.freeze([
 export const chartFeedKey = chart => chart.key;
 const textField = (value, limit = 160) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 const validTracks = entries => Array.isArray(entries)
-  ? entries.filter(track => textField(track?.title)).slice(0, 200).map(track => ({
-      id: textField(track.id), title: textField(track.title), artist: textField(track.artist),
-      artworkUrl: chartArtworkUrl(track.artworkUrl), sourceLabel: textField(track.sourceLabel)
-    }))
+  ? entries.filter(track => textField(track?.title)).slice(0, 200).map(chartRecordingMetadata)
   : [];
 const validPlaylists = entries => Array.isArray(entries) ? entries.filter(playlist => textField(playlist?.title)).slice(0, 8) : [];
 

@@ -1,11 +1,10 @@
-import { albumTitleKey, HISTORY_AGE, rememberCollection, resolveCollectionHistory, trackCollection } from './collection-history.js';
+import { albumTitleKey, rememberCollection, resolveCollectionHistory, trackCollection } from './collection-history.js';
 import { withTimeout } from './abort.js';
 import { els } from './app-dom.js';
 import { state } from './app-state.js';
 import { renderArtistPlaylists } from './artist-playlists.js';
-import { artistArtwork, canonicalArtistKey, rememberArtistIdentity, resolveArtist } from './artist-identity.js';
+import { artistArtwork, rememberArtistIdentity, resolveArtist } from './artist-identity.js';
 import { newestReleases } from './artist-directory.js';
-import { consolidateArtistHistory } from './history-migration.js';
 import { albumatyCollectionArtworkUrl, isAlbumatyTrack, isCatalogTrack, isFreshArtistDirectory, loadAlbumatyCollection, loadAlbumatyTrack, loadArtistDirectory, loadArtistPage, searchCatalog } from './catalog.js';
 import { collectionThumbnail } from './collection-artwork.js';
 import { networkMode } from './network-policy.js';
@@ -13,8 +12,9 @@ import { createSearchSession } from './search-session.js';
 import { renderResultGroups, resultStatus } from './search-results.js';
 import { createSearchTrackRow } from './search-track-row.js';
 import { searchKey } from './search-keys.js';
-import { privateHistoryEnabled } from './storage.js';
+import { searchHistoryLabels } from './search-history.js';
 import { el, iconButton } from './ui-elements.js';
+import { createListShuffleButton } from './player-controls.js';
 import { translate as t } from './interface-preferences.js';
 
 const PAGE_SIZE = 24;
@@ -50,7 +50,7 @@ function createSearchFilters(container, onChange) {
   container.append(group);
 }
 
-export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) {
+export function createSearchView({ buildTrackRow, player, setView, saveAlbum, searchHistory }) {
   let visibleCount = PAGE_SIZE;
   let pending;
   let searchTerm = '';
@@ -77,7 +77,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
   const buildSearchTrackRow = createSearchTrackRow({
     buildTrackRow, openCollection: chooseCollection, getCatalog: session.catalog,
     onChoose(track) {
-      if (searchTerm && !selection && isCatalogTrack(track)) rememberSearch('track', track);
+      if (searchTerm && !selection && isCatalogTrack(track)) searchHistory.select('track', track);
     }
   });
 
@@ -92,85 +92,31 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
   }
 
   const history = document.querySelector('#mobileRecentSearches');
-  const historyKey = 'musicy-recent-searches';
-  const recentLimit = 6;
-  const historyKinds = { query: 'Search', artist: 'Artist', album: 'Album', playlist: 'Playlist', track: 'Song' };
-  let recent = [];
-  try {
-    const saved = JSON.parse(localStorage.getItem(historyKey));
-    if (Array.isArray(saved)) recent = saved.map(value => typeof value === 'string'
-      ? { kind: 'query', label: value } : value).filter(entry =>
-      typeof entry?.label === 'string' && Object.hasOwn(historyKinds, entry.kind)
-      && (entry.kind === 'query' || typeof entry.item?.id === 'string')
-      && (entry.kind !== 'track' || isCatalogTrack(entry.item)))
-      .map(entry => ({ ...entry, selectedAt: Number.isFinite(entry.selectedAt) ? entry.selectedAt : Date.now() }));
-  } catch {}
-
-  function saveHistory() {
-    try { localStorage.setItem(historyKey, JSON.stringify(recent)); } catch {}
-    renderHistory();
-  }
-
-  function expireSearchHistory() {
-    const now = Date.now();
-    const fresh = consolidateArtistHistory(recent.filter(entry => now - entry.selectedAt < HISTORY_AGE), true).slice(0, recentLimit);
-    if (JSON.stringify(fresh) === JSON.stringify(recent)) return;
-    recent = fresh;
-    try { localStorage.setItem(historyKey, JSON.stringify(recent)); } catch {}
-  }
-
-  function rememberSearch(kind, item) {
-    if (privateHistoryEnabled()) return;
-    expireSearchHistory();
-    if (kind === 'artist') item = resolveArtist(item);
-    const label = kind === 'query' ? item : item.title || item.name;
-    if (!label || (kind !== 'query' && !item.id)) return;
-    const data = kind === 'query' ? undefined : kind === 'track' ? item : {
-      id: item.id, title: item.title, name: item.name, artist: item.artist, artistId: item.artistId,
-      artworkUrl: item.artworkUrl, externalIds: item.externalIds, sourceIds: item.sourceIds,
-      canonicalId: item.canonicalId, refs: item.refs, art: item.art
-    };
-    const duplicate = entry => (entry.kind === kind && (kind === 'query'
-      ? searchKey(entry.label) === searchKey(label) : kind === 'artist'
-        ? canonicalArtistKey(entry.item) === canonicalArtistKey(item) : entry.item.id === item.id));
-    const next = { kind, label, item: data, selectedAt: Date.now() };
-    recent = (kind === 'artist' ? consolidateArtistHistory([next, ...recent], true)
-      : [next, ...recent.filter(entry => !duplicate(entry))]).slice(0, recentLimit);
-    saveHistory();
-  }
-
   function chooseCollection(kind, item) {
-    if (searchTerm && !selection) rememberSearch(kind, item);
+    if (searchTerm && !selection) searchHistory.select(kind, item);
     return openCollection(kind, item);
   }
 
   function reopen(entry) {
-    if (entry.kind === 'query') {
-      els.searchInput.value = entry.label;
-      runSearch(true);
+    if (!searchHistory.contains(entry)) return;
+    if (entry.kind === 'playlist' && !state.playlists.some(playlist => playlist.id === entry.item.id)) {
+      searchHistory.remove(entry);
       return;
     }
-    rememberSearch(entry.kind, entry.item);
-    if (entry.kind === 'artist' || entry.kind === 'album') openCollection(entry.kind, entry.item);
-    else if (entry.kind === 'playlist') {
-      if (state.playlists.some(playlist => playlist.id === entry.item.id)) setView('playlist', entry.item.id);
-      else {
-        recent = recent.filter(record => record.kind !== 'playlist' || record.item.id !== entry.item.id);
-        saveHistory();
-      }
-    } else {
+    searchHistory.reopen(entry);
+    if (entry.kind === 'query') {
+      els.searchInput.value = entry.label;
+      runSearch(true, false);
+    } else if (entry.kind === 'artist' || entry.kind === 'album') openCollection(entry.kind, entry.item);
+    else if (entry.kind === 'playlist') setView('playlist', entry.item.id);
+    else {
       player.playTrackImmediately(entry.item);
       document.getElementById('mobilePlayerOpenBtn').click();
     }
   }
 
-  function removeHistoryEntry(entry) {
-    recent = recent.filter(item => item !== entry);
-    saveHistory();
-  }
-
   function renderHistory() {
-    expireSearchHistory();
+    const recent = searchHistory.items();
     history.hidden = !recent.length || Boolean(searchTerm || selection);
     history.replaceChildren(el('h2', '', 'Recent searches'));
     for (const entry of recent) {
@@ -179,14 +125,14 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
       const text = el('span', 'mobile-row-info');
       const name = el('strong', '', entry.label);
       name.dir = 'auto';
-      text.append(name, el('small', '', historyKinds[entry.kind]));
+      text.append(name, el('small', '', searchHistoryLabels[entry.kind]));
       open.type = 'button';
       const artwork = entry.kind === 'artist' ? artistArtwork(entry.item).map(candidate => candidate.url) : entry.item?.artworkUrl;
       open.append(artwork?.length
         ? collectionThumbnail(artwork, 'mobile-history-icon')
         : el('span', 'mobile-history-icon', '↗'), text);
       open.onclick = () => reopen(entry);
-      const remove = iconButton('close', 'Remove ' + entry.label, () => removeHistoryEntry(entry));
+      const remove = iconButton('close', 'Remove ' + entry.label, () => searchHistory.remove(entry));
       row.append(open, remove);
       history.append(row);
     }
@@ -220,7 +166,8 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
           const heading = el('h3', '', playlist.title);
           heading.dir = 'auto';
           section.append(heading, iconButton('play', 'Play ' + playlist.title,
-            () => player.playTrackList(playlist.tracks, true), { className: 'btn btn-primary icon-action' }),
+            () => player.queueTrackList(playlist.tracks), { className: 'btn btn-primary icon-action collection-play', filled: true }),
+            createListShuffleButton(player, () => playlist.tracks),
             ...playlist.tracks.slice(0, 6).map(buildSearchTrackRow));
           if (playlist.tracks.length > 6) {
             const more = el('button', 'btn btn-secondary', 'Show all ' + playlist.tracks.length + ' tracks');
@@ -275,7 +222,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
     renderResultGroups({
       container: els.searchResultsList, category, searchTerm, matches, playlists: state.playlists,
       openPlaylist: item => {
-        rememberSearch('playlist', item);
+        if (searchTerm && !selection) searchHistory.select('playlist', item);
         setView('playlist', item.id);
       }, openCollection: chooseCollection, buildTrackRow: buildSearchTrackRow
     });
@@ -297,8 +244,9 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
     actions.append(back, collectionThumbnail(artworkUrl, `selection-thumbnail ${shape}`), title);
     if (selection.kind !== 'artist' && selection.kind !== 'genre' && tracks.length) {
       actions.append(
-        iconButton('play', 'Play all', () => player.playTrackList(tracks, true),
-          { className: 'btn btn-primary icon-action', filled: true }),
+        iconButton('play', 'Play all', () => player.queueTrackList(tracks),
+          { className: 'btn btn-primary icon-action collection-play', filled: true }),
+        createListShuffleButton(player, () => tracks),
         iconButton('playlist-add', 'Save as playlist', () => {
           saveAlbum(selection.item.title, tracks, selection.artworkUrl, selection.item);
         })
@@ -349,7 +297,18 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
 
   function appendTrackRows(start) {
     const visibleTracks = selection ? tracks : (matches?.tracks || []);
-    els.searchResultsList.append(...visibleTracks.slice(start, visibleCount).map(buildSearchTrackRow));
+    if (start === 0 && !selection) {
+      const local = visibleTracks.filter(track => track.sourceType === 'device' && track.playable !== false);
+      if (local.length) {
+        const bar = el('div', 'search-collection-actions');
+        const play = iconButton('play', t('Play all local'), () => player.queueTrackList(local), { className: 'btn btn-primary icon-action collection-play', filled: true });
+        play.dataset.label = play.dataset.tooltip = 'Play all local';
+        bar.append(play, createListShuffleButton(player, () => local));
+        els.searchResultsList.append(bar);
+      }
+    }
+    els.searchResultsList.append(...visibleTracks.slice(start, visibleCount).map((track, index) =>
+      buildSearchTrackRow(track, track.sourceType === 'device' ? () => player.queueTrackList(visibleTracks, { startIndex: start + index, localSelection: true }) : undefined)));
     const canLoadArtistSongs = selection?.kind === 'songs' && !pending && networkMode() !== 'offline' &&
       artist?.coverage?.some(page => page.section === 'songs' && page.nextCursor);
     els.searchMoreBtn.hidden = visibleTracks.length <= visibleCount && !canLoadArtistSongs;
@@ -562,7 +521,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
     renderSearchResults();
   }
 
-  function runSearch(submit = false) {
+  function runSearch(submit = false, remember = submit) {
     returnView = undefined;
     const query = els.searchInput.value.trim();
     pending?.abort();
@@ -578,7 +537,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
       els.searchStatus.textContent = '';
       renderSearchResults();
     }
-    if (query && submit) rememberSearch('query', query);
+    if (query && remember) searchHistory.confirmQuery(query);
     renderHistory();
     genreBrowse.hidden = Boolean(query);
     els.searchHeader.classList.toggle('is-browsing', !query);
@@ -608,14 +567,12 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum }) 
     els.searchResultsList.querySelectorAll('.row-play-btn')[start]?.focus();
   });
   els.searchHeader.classList.add('is-browsing');
-  saveHistory();
+  searchHistory.subscribe(renderHistory);
+  renderHistory();
   setInterval(renderHistory, 60_000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) renderHistory(); });
   document.addEventListener('musicy-language', renderSearchResults);
-  return { renderSearchResults, removeHistoryEntry, historyItems() {
-    expireSearchHistory();
-    return [...recent];
-  }, browse() {
+  return { renderSearchResults, browse() {
     els.searchInput.value = '';
     runSearch();
   }, openFromLibrary(kind, item) {

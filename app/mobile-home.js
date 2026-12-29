@@ -16,13 +16,20 @@ function tile(label, subtitle, artwork, action) {
   return button;
 }
 
-export function renderMobileHome(container, state, openView, play) {
+export function renderMobileHome(container, state, openView, play, trackContextMenu) {
   const { playlists, recentTracks, likedTracks } = state;
   const shortcuts = [
     ...playlists.slice(0, 4).map(playlist => tile(playlist.name, 'Playlist · ' + playlist.tracks.length + ' songs',
       collectionThumbnail(playlistArtwork(playlist), 'mobile-tile-art'), () => openView('playlist', playlist.id))),
-    ...recentTracks.slice(0, 4).map(track => tile(track.title, track.artist,
-      collectionThumbnail(track.artworkUrl, 'mobile-tile-art'), () => play(track))),
+    ...recentTracks.slice(0, 4).map(track => {
+      const button = tile(track.title, track.artist, collectionThumbnail(track.artworkUrl, 'mobile-tile-art'), () => play(track));
+      if (!trackContextMenu) return button;
+      const wrapper = el('div', 'mobile-home-track-tile');
+      const menuOptions = { play: item => play(item) };
+      trackContextMenu.attach(wrapper, () => track, menuOptions);
+      wrapper.append(button, trackContextMenu.moreButton(track, menuOptions));
+      return wrapper;
+    }),
     tile('Favorites', likedTracks.length + ' songs',
       el('span', 'mobile-tile-art mobile-tile-liked', icon('heart', { filled: true })), () => openView('liked')),
     tile('Library', 'Your collection', el('span', 'mobile-tile-art', icon('library')), () => openView('library'))

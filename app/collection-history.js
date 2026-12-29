@@ -2,10 +2,10 @@ import { searchKey } from './search-keys.js';
 import { trackArtist } from './search-track-row.js';
 import { consolidateArtistHistory } from './history-migration.js';
 import { verifiedArtistMatch } from './search-metadata.js';
-import { privateHistoryEnabled } from './storage.js';
+import { HISTORY_AGE, privateHistoryEnabled } from './storage.js';
+export { HISTORY_AGE };
 
 const HISTORY_KEY = 'musicy-collection-history';
-export const HISTORY_AGE = 30 * 24 * 60 * 60 * 1000;
 const HISTORY_LIMIT = 30;
 const PLAY_LIMIT = 24;
 const history = { artists: [], albums: [] };

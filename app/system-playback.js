@@ -8,8 +8,9 @@ export function bindSystemPlayback({ audio, player, getTrack }) {
     previous: () => player.playPrev(),
     next: () => player.playNext(false),
     seek: position => {
-      if (Number.isFinite(audio.duration) && Number.isFinite(position)) {
-        audio.currentTime = Math.min(audio.duration, Math.max(0, position / 1000));
+      const { duration, seekable } = player.snapshot;
+      if (seekable && Number.isFinite(position)) {
+        audio.currentTime = Math.min(duration, Math.max(0, position / 1000));
       }
     }
   };
@@ -31,27 +32,22 @@ export function bindSystemPlayback({ audio, player, getTrack }) {
   };
   let lastUpdate = -Infinity;
   function update(event) {
+    const snapshot = event?.type === 'musicy-playback-state' ? event.detail : player.snapshot;
     const now = performance.now();
-    if (event?.type === 'timeupdate' && now - lastUpdate < 1500) return;
+    if (snapshot.reason === 'timeupdate' && now - lastUpdate < 1500) return;
     lastUpdate = now;
     const track = getTrack();
     const image = track?.artworkUrl || (track && albumatyArtworkUrl(track.id));
-    const playing = !audio.paused && !audio.ended && !audio.error;
-    const buffering = player.isLoading || (playing && audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
-    const seekable = Number.isFinite(audio.duration) && audio.duration > 0;
     native.update(JSON.stringify(track ? {
       title: track.title, artist: track.artist,
       artwork: allowArtwork(image) ? new URL(image, location.href).href : '',
-      playing, buffering, seekable,
-      position: Math.round((audio.currentTime || 0) * 1000),
-      duration: Math.round((seekable ? audio.duration : track.duration || 0) * 1000),
+      playing: snapshot.playing, buffering: snapshot.buffering, seekable: snapshot.seekable,
+      position: Math.round(snapshot.position * 1000),
+      duration: Math.round(snapshot.duration * 1000),
       next: player.nextTrackIndex() !== -1
     } : {}));
   }
-  for (const event of ['play', 'playing', 'pause', 'ended', 'seeking', 'seeked', 'loadedmetadata',
-    'timeupdate', 'emptied', 'waiting', 'stalled', 'canplay', 'error']) {
-    audio.addEventListener(event, update);
-  }
+  document.addEventListener('musicy-playback-state', update);
   document.addEventListener('musicy-transport', update);
   document.addEventListener('musicy-network-policy', update);
   document.addEventListener('musicy-artwork-policy', update);

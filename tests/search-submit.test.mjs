@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSearchSession } from '../app/search-session.js';
+import { createSearchHistory } from '../app/search-history.js';
+import { HISTORY_AGE } from '../app/storage.js';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 10));
 const response = (title, id, sourceStates) => ({ artists: [{ title, id }], albums: [], songs: { tracks: [] }, sourceStates });
@@ -56,4 +58,31 @@ test('A cached speculative response cannot satisfy its first explicit submit', a
     assert.equal(calls.length, 2);
     assert.equal(results.at(-1).sourceStates.Albumaty, 'ready');
   } finally { session.stop(); }
+});
+
+test('search history reloads mixed selections, normalizes Arabic and removes deleted entries', () => {
+  const key = 'musicy-recent-searches';
+  const now = HISTORY_AGE + 50;
+  const entries = new Map([[key, JSON.stringify([
+    'بحث تجريبي', null, { kind: 'artist', item: {}, label: 'Invalid artist' },
+    { kind: 'query', label: 'Expired', selectedAt: 0 },
+    { kind: 'track', label: 'Invalid song', item: { id: 'missing' } }
+  ])]]);
+  const storage = { getItem: key => entries.get(key), setItem: (key, value) => entries.set(key, value) };
+  const options = { storage, now: () => now, isPrivate: () => false };
+  const history = createSearchHistory(options);
+  assert.equal(history.items().length, 1);
+  history.confirmQuery('بَحْث تجريبي');
+  assert.equal(history.items().length, 1);
+  history.select('artist', { id: 'yt-UCfixture', title: 'Fixture artist' });
+  history.select('album', { id: 'yt-album', title: 'Fixture album' });
+  history.select('playlist', { id: 'local-list', name: 'Fixture playlist' });
+  history.select('track', { id: 'device-recording', sourceType: 'device', title: 'Fixture track', url: 'blob:temporary' });
+  const reread = createSearchHistory(options);
+  assert.deepEqual(new Set(reread.items().map(item => item.kind)), new Set(['track', 'playlist', 'album', 'artist', 'query']));
+  assert.doesNotMatch(entries.get(key), /blob:temporary/);
+  const deletedPlaylist = reread.items().find(item => item.kind === 'playlist');
+  assert.equal(reread.remove(deletedPlaylist), true);
+  reread.reopen(deletedPlaylist);
+  assert.equal(createSearchHistory(options).items().some(item => item.kind === 'playlist'), false);
 });

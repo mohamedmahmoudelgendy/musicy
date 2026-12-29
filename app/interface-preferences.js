@@ -159,6 +159,10 @@ Object.assign(arabic, {
   'Daily Top Music': 'أفضل الموسيقى اليوم',
   'View chart': 'عرض القائمة',
   'Loading…': 'جارٍ التحميل…',
+  'Playing': 'قيد التشغيل',
+  'Paused': 'متوقف مؤقتًا',
+  'Unavailable': 'غير متاح',
+  'Ended': 'انتهى التشغيل',
   Retry: 'أعد المحاولة',
   'Unknown title': 'عنوان غير معروف',
   'Unknown artist': 'فنان غير معروف',
@@ -282,6 +286,42 @@ Object.assign(arabic, {
   'More actions': 'إجراءات أخرى'
 });
 
+Object.assign(arabic, {
+  "Play all": "تشغيل الكل",
+  "Shuffle": "تشغيل عشوائي",
+  "Add all to queue": "إضافة الكل لقائمة الانتظار",
+  "Chart playback uses your local recordings. Use More to open the official source.": "تشغيل الشارت يستخدم تسجيلاتك المحلية. افتح المزيد للانتقال للمصدر الرسمي.",
+  "Chart action cancelled.": "تم إلغاء الإجراء.",
+  "Official source is unavailable offline.": "المصدر الرسمي غير متاح دون إنترنت.",
+  "Choose a local recording": "اختر التسجيل المحلي",
+  "Checking local recordings…": "جاري التحقق من التسجيلات المحلية…",
+  "Checking local recordings: {done}/{total}": "جاري التحقق من التسجيلات: {done}/{total}",
+  "No recording selected.": "لم يتم اختيار تسجيل.",
+  "No matching local recording. Import your audio or open the official source.": "لا يوجد تسجيل محلي مطابق. استورد ملفك أو افتح المصدر الرسمي.",
+  "No matching local recordings. Your queue was not changed.": "لا توجد تسجيلات محلية مطابقة. لم يتم تغيير قائمة الانتظار.",
+  "At least two matching local recordings are needed for shuffle.": "يلزم تسجيلان محليان مطابقان على الأقل للتشغيل العشوائي.",
+  "Local recordings prepared: {count}. Unavailable or ambiguous: {skipped}.": "تم تجهيز {count} تسجيل محلي. غير متاح أو غير محدد: {skipped}.",
+  "Local recording selected.": "تم اختيار التسجيل المحلي.",
+  "Could not read the local library. Try again.": "تعذرت قراءة المكتبة المحلية. حاول مجددًا.",
+  "Toggle local favorite": "تبديل المفضلة المحلية",
+  "Open official source": "فتح المصدر الرسمي",
+  "Chart changed. Try again.": "تغيرت القائمة. حاول مجددًا.",
+  "Saved to Liked Songs.": "تم الحفظ في المفضلة.",
+  "Removed from Liked Songs.": "تم الحذف من المفضلة."
+});
+
+Object.assign(arabic, {
+  "Remove from playlist": "حذف من قائمة التشغيل",
+  "Could not complete this action.": "تعذر إكمال الإجراء."
+});
+
+Object.assign(arabic, {"Shuffle local tracks":"خلط التسجيلات المحلية","Play all local":"تشغيل كل التسجيلات المحلية"});
+
+Object.assign(arabic, {"Recording unavailable in Musicy":"التسجيل غير متاح داخل Musicy","Only matched local recordings can be added to the queue.":"يمكن إضافة التسجيلات المحلية المطابقة فقط لقائمة الانتظار.","This recording is not available for internal playback. Your queue has not changed.":"التسجيل مش متاح للتشغيل داخل التطبيق. قائمة الانتظار لم تتغير.","Open in YouTube Music":"فتح في YouTube Music","Open first track in YouTube Music":"فتح أول أغنية في YouTube Music","Open local library":"فتح المكتبة المحلية"});
+
+Object.assign(arabic, {"Recording unavailable in Musicy.":"التسجيل غير متاح للتشغيل.","No playable recordings in this chart. Your queue was not changed.":"لا توجد تسجيلات متاحة للتشغيل في هذه القائمة. لم تتغير قائمة الانتظار.","Not enough playable recordings to shuffle.":"عدد التسجيلات المتاحة لا يكفي للتشغيل العشوائي.","{count} recordings queued. Unavailable: {skipped}.":"تمت إضافة {count} تسجيل للقائمة. غير متاح: {skipped}.","Chart recordings without an authorized playable source are unavailable.":"التسجيلات غير المتاحة من مصدر مصرح به لا يمكن تشغيلها."});
+
+Object.assign(arabic, {"{count} entries queued.":"تمت إضافة {count} عنصر لقائمة الانتظار."});
 function preference(key, values, fallback) {
   try {
     const value = localStorage.getItem(key);

@@ -1,6 +1,6 @@
 export const mobilePlayerQuery = '(max-width: 819px), (max-width: 950px) and (max-height: 540px) and (pointer: coarse)';
 
-export function bindMobilePlayer({ audio, openQueue }) {
+export function bindMobilePlayer({ openQueue }) {
   const viewport = matchMedia(mobilePlayerQuery);
   const bar = document.querySelector('.player-bar');
   const dialog = document.getElementById('mobilePlayerDialog');
@@ -31,13 +31,7 @@ export function bindMobilePlayer({ audio, openQueue }) {
     if (!viewport.matches && dialog.open) dialog.close();
   });
 
-  function updateProgress() {
-    const { currentTime, duration } = audio;
-    const fraction = Number.isFinite(duration) && duration > 0 ? currentTime / duration : 0;
-    progress.value = Math.max(0, Math.min(fraction, 1));
-  }
-
-  for (const event of ['timeupdate', 'durationchange', 'emptied']) {
-    audio.addEventListener(event, updateProgress);
-  }
+  document.addEventListener('musicy-playback-state', ({ detail: { position, duration } }) => {
+    progress.value = duration ? Math.min(position / duration, 1) : 0;
+  });
 }

@@ -1,10 +1,12 @@
 package app.musicy.player;
 
+import android.app.Activity;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -13,11 +15,16 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 public final class LocalPlaybackBridge implements AutoCloseable {
     private static final int CHUNK_BYTES = 192 * 1024;
     private static final long MAX_BYTES = 60L * 1024 * 1024;
-    private final MainActivity activity;
+    private final Activity activity;
+    private final WebView web;
+    private final PlaybackNotification notification;
+    private final BooleanSupplier trustedPage;
+    private final BooleanSupplier foreground;
     private Transfer transfer;
     private final ArrayList<Bundle> staged = new ArrayList<>();
     private long stagedBytes;
@@ -42,13 +49,22 @@ public final class LocalPlaybackBridge implements AutoCloseable {
         }
     }
 
-    LocalPlaybackBridge(MainActivity activity) {
+    LocalPlaybackBridge(Activity activity, WebView web, PlaybackNotification notification,
+                        BooleanSupplier trustedPage, BooleanSupplier foreground) {
         this.activity = activity;
+        this.web = web;
+        this.notification = notification;
+        this.trustedPage = trustedPage;
+        this.foreground = foreground;
+    }
+
+    private boolean mayStartPlayback() {
+        return trustedPage.getAsBoolean() && foreground.getAsBoolean();
     }
 
     @JavascriptInterface
     public synchronized String begin(long size) {
-        if (closed || size <= 0 || size > MAX_BYTES - stagedBytes || staged.size() >= 6 || !activity.mayStartLocalPlayback()) return "";
+        if (closed || size <= 0 || size > MAX_BYTES - stagedBytes || staged.size() >= 6 || !mayStartPlayback()) return "";
         discard();
         try {
             File directory = new File(activity.getCacheDir(), "local-playback");
@@ -92,7 +108,7 @@ public final class LocalPlaybackBridge implements AutoCloseable {
     public synchronized boolean stage(String token, String fingerprint, String title, String artist, String id, String uid) {
         if (!matches(token) || title == null || artist == null || title.length() > 240 || artist.length() > 240
                 || id == null || !id.matches("device-[A-Za-z0-9_-]{1,128}") || uid == null || !uid.matches("[A-Za-z0-9_-]{0,128}")
-                || transfer.written != transfer.size || !activity.mayStartLocalPlayback()) return false;
+                || transfer.written != transfer.size || !mayStartPlayback()) return false;
         Transfer completed = transfer;
         try {
             if (fingerprint == null || !fingerprint.equals(hex(completed.digest.digest()))) return false;
@@ -114,7 +130,7 @@ public final class LocalPlaybackBridge implements AutoCloseable {
 
     @JavascriptInterface
     public synchronized boolean play(int selected, String repeat, long position, long sleepAt, String sleepUid, double volume) {
-        if (closed || selected < 0 || selected >= staged.size() || !activity.mayStartLocalPlayback()) return false;
+        if (closed || selected < 0 || selected >= staged.size() || !mayStartPlayback()) return false;
         discard();
         ArrayList<Bundle> queue = new ArrayList<>(staged);
         staged.clear();
@@ -124,7 +140,7 @@ public final class LocalPlaybackBridge implements AutoCloseable {
         long deadline = sleepAt > 0 && sleepAt <= System.currentTimeMillis() + 90L * 60 * 1000 ? sleepAt : 0;
         activity.runOnUiThread(() -> {
             synchronized (this) {
-                if (closed || generation != request || !activity.mayStartLocalPlayback()) {
+                if (closed || generation != request || !mayStartPlayback()) {
                     if (generation == request) launchMayBePending = false;
                     delete(queue);
                     return;
@@ -135,13 +151,15 @@ public final class LocalPlaybackBridge implements AutoCloseable {
                     .putExtra("selected", selected).putExtra("repeat", repeat).putExtra("position", Math.max(0, position))
                     .putExtra("volume", Double.isFinite(volume) ? (float) Math.min(1, Math.max(0, volume)) : 0.85f)
                     .putExtra("sleepAt", deadline).putExtra("sleepUid", sleepUid == null || sleepUid.length() > 128 ? "" : sleepUid);
-                activity.hideWebPlaybackNotification();
+                notification.suspendForNativePlayback();
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) activity.startForegroundService(launch);
                 else activity.startService(launch);
             } catch (RuntimeException failure) {
                 synchronized (this) { if (generation == request) launchMayBePending = false; }
                 delete(queue);
-                activity.reportLocalPlaybackError();
+                if (trustedPage.getAsBoolean()) {
+                    web.evaluateJavascript("window.dispatchEvent(new Event('musicy-local-playback-error'))", null);
+                }
             }
         });
         return true;
@@ -157,12 +175,12 @@ public final class LocalPlaybackBridge implements AutoCloseable {
 
     @JavascriptInterface
     public synchronized String takeCheckpoint() {
-        return PlaybackService.takeCheckpoint(activity);
+        return closed || !trustedPage.getAsBoolean() ? "null" : PlaybackService.takeCheckpoint(activity);
     }
 
     @JavascriptInterface
     public synchronized int stopForWeb(int request) {
-        if (closed || !activity.mayControlLocalPlayback()) return 0;
+        if (closed || !trustedPage.getAsBoolean()) return 0;
         generation++;
         clearPending();
         boolean waitForRelease = launchMayBePending || PlaybackService.isActive();
@@ -174,7 +192,10 @@ public final class LocalPlaybackBridge implements AutoCloseable {
         activity.runOnUiThread(() -> {
             PlaybackService.yieldToWeb(activity);
             activity.stopService(new Intent(activity, PlaybackService.class));
-            activity.confirmLocalPlaybackYielded(request);
+            if (trustedPage.getAsBoolean()) {
+                web.evaluateJavascript("window.dispatchEvent(new CustomEvent('musicy-local-playback-yielded',{detail:"
+                    + request + "}))", null);
+            }
         });
         return 2;
     }

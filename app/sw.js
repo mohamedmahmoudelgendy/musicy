@@ -1,9 +1,10 @@
-const CACHE_NAME = 'alpha-music-v19-preview.4';
+const CACHE_NAME = 'alpha-music-v19-preview.12';
 
 const APP_SHELL = [
   './',
   './index.html', './preferences.js', './interface-preferences.js', './android-updates.js', './network-policy.js', './network-usage.js',
-  './library-tools.js', './sleep-timer.js', './library-backup.js', './device-editor.js', './search-metadata.js', './chart-feed.js', './chart-artwork.js',
+  './library-tools.js', './sleep-timer.js', './library-backup.js', './device-editor.js', './search-metadata.js', './chart-feed.js', './chart-artwork.js', './chart-actions.js', './playback-indicator.js',
+  './playback-source.js', './recording-metadata.js', './search-history.js',
   './artist-identity.js', './artist-directory.js', './history-migration.js',
   './official-player.js',
   './vendor-ui.css',

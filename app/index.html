@@ -114,7 +114,7 @@
             <button type="button" id="mixBack" class="btn btn-secondary" data-message="Back to Home">Back to Home</button>
             <h1 id="mixTitle" tabindex="-1">Your mix</h1>
             <p id="mixStatus" role="status"></p>
-            <button type="button" id="mixPlay" class="btn btn-primary" data-message="Play mix">Play mix</button>
+            <button type="button" id="mixPlay" class="btn btn-primary icon-action collection-play" data-icon="play" data-filled data-label="Play mix" data-tooltip="Play mix" aria-label="Play mix" title="Play mix"></button>
           </div>
           <div class="track-list" id="mixTracks"></div>
         </section>
@@ -131,7 +131,14 @@
               <button type="button" id="chartRefresh" class="btn btn-secondary">Refresh</button>
             </div>
           </div>
-          <p class="chart-note">Provider metadata, in provider order.</p>
+          <div id="chartActions" class="chart-action-bar">
+            <button type="button" id="chartPlayAll" class="btn btn-primary icon-action collection-play" data-icon="play" data-filled data-label="Play all" data-tooltip="Play all" aria-label="Play all" title="Play all"></button>
+            <button type="button" id="chartShuffle" class="icon-btn icon-action collection-tool" data-icon="shuffle" data-label="Shuffle" data-tooltip="Shuffle" aria-label="Shuffle" title="Shuffle" aria-pressed="false"></button>
+            <button type="button" id="chartAddAll" class="icon-btn icon-action collection-tool" data-icon="queue-add" data-label="Add all to queue" data-tooltip="Add all to queue" aria-label="Add all to queue" title="Add all to queue"></button>
+            <button type="button" id="chartCancel" class="btn btn-secondary" data-message="Cancel" hidden>Cancel</button>
+          </div>
+          <p id="chartActionStatus" class="chart-note" role="status" aria-live="polite"></p>
+          <p class="chart-note" data-message="Chart recordings without an authorized playable source are unavailable.">Chart recordings without an authorized playable source are unavailable.</p>
           <ol id="chartRows" class="chart-metadata-list" aria-label="Chart tracks"></ol>
         </section>
 
@@ -201,7 +208,7 @@
                 <h2 data-message="Favorites">Favorites</h2>
                 <p id="libLikedSummary">0 liked songs</p>
               </div>
-              <button type="button" class="btn btn-primary icon-action" id="playAllLikedLibBtn" data-icon="play" data-filled aria-label="Play liked songs" title="Play liked songs"></button>
+              <button type="button" class="btn btn-primary icon-action collection-play" id="playAllLikedLibBtn" data-icon="play" data-filled aria-label="Play liked songs" title="Play liked songs"></button>
             </div>
             <div class="track-list" id="libraryLikedList"></div>
           </div>
@@ -217,8 +224,8 @@
               <h1 data-message="Favorites">Favorites</h1>
               <p id="likedViewSummary">0 songs • Saved locally</p>
               <div class="hero-actions">
-                <button type="button" class="btn btn-primary icon-action" id="playAllLikedBtn" data-icon="play" data-filled aria-label="Play liked songs" title="Play liked songs"></button>
-                <button type="button" class="btn btn-secondary icon-action" id="queueAllLikedBtn" data-icon="queue-add" aria-label="Add liked songs to queue" title="Add liked songs to queue"></button>
+                <button type="button" class="btn btn-primary icon-action collection-play" id="playAllLikedBtn" data-icon="play" data-filled aria-label="Play liked songs" title="Play liked songs"></button>
+                <button type="button" class="icon-btn icon-action collection-tool" id="queueAllLikedBtn" data-icon="queue-add" aria-label="Add liked songs to queue" title="Add liked songs to queue"></button>
               </div>
             </div>
           </div>
@@ -234,8 +241,8 @@
               <h1 id="playlistViewTitle">Playlist</h1>
               <p id="playlistViewSummary">0 songs</p>
               <div class="hero-actions">
-                <button type="button" class="btn btn-primary icon-action" id="playPlaylistBtn" data-icon="play" data-filled aria-label="Play playlist" title="Play playlist"></button>
-                <button type="button" class="btn btn-secondary icon-action" id="queuePlaylistBtn" data-icon="queue-add" aria-label="Add playlist to queue" title="Add playlist to queue"></button>
+                <button type="button" class="btn btn-primary icon-action collection-play" id="playPlaylistBtn" data-icon="play" data-filled aria-label="Play playlist" title="Play playlist"></button>
+                <button type="button" class="icon-btn icon-action collection-tool" id="queuePlaylistBtn" data-icon="queue-add" aria-label="Add playlist to queue" title="Add playlist to queue"></button>
                 <button type="button" class="icon-btn icon-action" id="renamePlaylistBtn" data-icon="edit" aria-label="Rename playlist" title="Rename playlist"></button>
                 <button type="button" class="icon-btn icon-action" id="deletePlaylistBtn" data-icon="trash" aria-label="Delete playlist" title="Delete playlist"></button>
               </div>

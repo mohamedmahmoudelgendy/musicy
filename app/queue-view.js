@@ -4,6 +4,7 @@ import { state } from './app-state.js';
 import { updateTrackPlayButton, updateTransportAvailability } from './player-view.js';
 import { metadataSources } from './search-metadata.js';
 import { appendSourceBadge, el, iconButton } from './ui-elements.js';
+import { paintPlaybackIndicators } from './playback-indicator.js';
 
 export function renderQueues(player, trackContextMenu) {
   updateTransportAvailability(player);
@@ -28,11 +29,18 @@ export function renderQueues(player, trackContextMenu) {
     state.queue.forEach((item, idx) => {
       const isCur = idx === state.currentIndex;
       const card = el('div', `queue-item${isCur ? ' active' : ''}`);
+      card.dataset.queueUid = item.uid;
       const currentIndex = () => state.queue.findIndex((entry) => entry.uid === item.uid);
-      trackContextMenu.attach(card, () => state.queue[currentIndex()], {
-        play: () => player.loadAndPlayIndex(currentIndex(), true),
-        remove: () => player.removeQueueItem(currentIndex())
-      });
+      const withIndex = action => () => {
+        const index = currentIndex();
+        if (index >= 0) return action(index);
+      };
+      const getTrack = () => state.queue[currentIndex()];
+      const menuOptions = {
+        play: withIndex(index => player.loadAndPlayIndex(index, true)),
+        remove: withIndex(index => player.removeQueueItem(index))
+      };
+      trackContextMenu.attach(card, getTrack, menuOptions);
 
       const top = el('div', 'queue-item-top');
       const idxBtn = el('button', 'queue-idx-btn');
@@ -40,17 +48,16 @@ export function renderQueues(player, trackContextMenu) {
       if (isCur) {
         idxBtn.dataset.queuePlay = item.uid;
         idxBtn.dataset.trackTitle = item.title;
-        updateTrackPlayButton(idxBtn, !els.audioEl.paused && !els.audioEl.ended);
+        updateTrackPlayButton(idxBtn, player.snapshot.playing);
       } else {
         idxBtn.textContent = String(idx + 1);
         idxBtn.title = t('Play {track}', { track: item.title });
         idxBtn.setAttribute('aria-label', idxBtn.title);
       }
-      idxBtn.addEventListener('click', () => {
-        const index = currentIndex();
+      idxBtn.addEventListener('click', withIndex(index => {
         if (index === state.currentIndex) player.togglePlayPause();
         else player.loadAndPlayIndex(index, true);
-      });
+      }));
 
       const meta = el('div', 'queue-meta');
       const title = el('div', 'queue-title', item.title);
@@ -62,20 +69,21 @@ export function renderQueues(player, trackContextMenu) {
       sub.append(artist);
       metadataSources(item).forEach(label => appendSourceBadge(sub, label));
       meta.appendChild(sub);
+      meta.appendChild(el('small', 'playback-row-status'));
 
-      top.append(idxBtn, meta);
+      top.append(idxBtn, meta, trackContextMenu.moreButton(getTrack, menuOptions));
       card.appendChild(top);
 
       const actions = el('div', 'queue-item-actions');
       const moveGrp = el('div', 'queue-head-btns');
       const options = { className: 'q-btn icon-action' };
-      const upBtn = iconButton('arrow-up', t('Move up in queue'), () => player.moveQueueItem(idx, idx - 1), options);
+      const upBtn = iconButton('arrow-up', t('Move up in queue'), withIndex(index => { if (index > 0) player.moveQueueItem(index, index - 1); }), options);
       upBtn.disabled = idx === 0;
-      const downBtn = iconButton('arrow-down', t('Move down in queue'), () => player.moveQueueItem(idx, idx + 1), options);
+      const downBtn = iconButton('arrow-down', t('Move down in queue'), withIndex(index => { if (index < state.queue.length - 1) player.moveQueueItem(index, index + 1); }), options);
       downBtn.disabled = idx === state.queue.length - 1;
       moveGrp.append(upBtn, downBtn);
 
-      const remBtn = iconButton('close', t('Remove {track} from queue', { track: item.title }), () => player.removeQueueItem(idx), options);
+      const remBtn = iconButton('close', t('Remove {track} from queue', { track: item.title }), menuOptions.remove, options);
 
       actions.append(moveGrp, remBtn);
       card.appendChild(actions);
@@ -85,6 +93,7 @@ export function renderQueues(player, trackContextMenu) {
 
   buildInto(els.desktopQueueList);
   buildInto(els.mobileQueueList);
+  paintPlaybackIndicators(player.snapshot);
 }
 
 export function bindQueueControls(player) {

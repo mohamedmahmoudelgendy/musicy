@@ -102,17 +102,17 @@ export function createPlaylistDialogs({ player, setView, onCollectionsChanged })
 
   els.closePlaylistPickerBtn.addEventListener('click', () => els.playlistPickerDialog.close());
 
-  els.playAllLikedBtn.addEventListener('click', () => player.playTrackList(state.likedTracks, true));
-  els.playAllLikedLibBtn.addEventListener('click', () => player.playTrackList(state.likedTracks, true));
-  els.queueAllLikedBtn.addEventListener('click', () => player.playTrackList(state.likedTracks, false));
+  els.playAllLikedBtn.addEventListener('click', () => player.queueTrackList(state.likedTracks));
+  els.playAllLikedLibBtn.addEventListener('click', () => player.queueTrackList(state.likedTracks));
+  els.queueAllLikedBtn.addEventListener('click', () => player.queueTrackList(state.likedTracks, { replaceQueue: false }));
 
   els.playPlaylistBtn.addEventListener('click', () => {
     const pl = state.playlists.find((p) => p.id === state.activePlaylistId);
-    if (pl) player.playTrackList(pl.tracks, true);
+    if (pl) player.queueTrackList(pl.tracks);
   });
   els.queuePlaylistBtn.addEventListener('click', () => {
     const pl = state.playlists.find((p) => p.id === state.activePlaylistId);
-    if (pl) player.playTrackList(pl.tracks, false);
+    if (pl) player.queueTrackList(pl.tracks, { replaceQueue: false });
   });
   els.renamePlaylistBtn.addEventListener('click', () => openCreatePlaylistModal('rename'));
   const copy = el('button', 'btn btn-secondary', 'Copy playlist');

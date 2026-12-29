@@ -10,3 +10,12 @@ export function withTimeout(signal, milliseconds) {
   }
   return combined.signal;
 }
+
+export function waitForAbortable(promise, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    Promise.resolve(promise).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}

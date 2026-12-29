@@ -46,23 +46,6 @@ public final class MainActivity extends Activity {
     private volatile boolean activityForeground;
     private volatile boolean trustedPlayerPage;
 
-    boolean mayControlLocalPlayback() { return trustedPlayerPage; }
-
-    boolean mayStartLocalPlayback() { return activityForeground && trustedPlayerPage; }
-
-    void hideWebPlaybackNotification() {
-        if (playbackNotification != null) playbackNotification.suspendForNativePlayback();
-    }
-
-    void confirmLocalPlaybackYielded(int request) {
-        if (isPlayerPage()) {
-            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('musicy-local-playback-yielded',{detail:" + request + "}))", null);
-        }
-    }
-
-    void reportLocalPlaybackError() {
-        if (isPlayerPage()) web.evaluateJavascript("window.dispatchEvent(new Event('musicy-local-playback-error'))", null);
-    }
     private ValueCallback<Uri[]> filePicker;
     private byte[] pendingBackup;
     private boolean readingBackup;
@@ -315,7 +298,8 @@ public final class MainActivity extends Activity {
         });
         playbackNotification = new PlaybackNotification(this, web);
         web.addJavascriptInterface(playbackNotification, "MusicyPlayback");
-        localPlayback = new LocalPlaybackBridge(this);
+        localPlayback = new LocalPlaybackBridge(this, web, playbackNotification,
+            () -> trustedPlayerPage, () -> activityForeground);
         web.addJavascriptInterface(localPlayback, "MusicyLocalPlayback");
         setContentView(web);
         web.loadUrl("http://" + HOST + ":" + PORT + "/?androidVersionCode=" + BuildConfig.VERSION_CODE);

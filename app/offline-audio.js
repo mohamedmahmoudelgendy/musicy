@@ -1,7 +1,9 @@
 import { withTimeout } from './abort.js';
 import { catalogStore } from './catalog-store.js';
 import { isAlbumatyTrack } from './catalog.js';
-import { loadLocalCatalog } from './local-catalog.js';
+import { getLoadedLocalCatalog, loadLocalCatalog } from './local-catalog.js';
+import { networkMode } from './network-policy.js';
+import { selectPlaybackSource } from './playback-source.js';
 import { recordingVersion } from './recording-match.js';
 import { recordingMatchKey } from './search-keys.js';
 import { el } from './ui-elements.js';
@@ -59,18 +61,10 @@ export async function saveOfflineAudio(track, file) {
 }
 
 export async function resolveRecording(track, signal) {
-  const catalog = await loadLocalCatalog().catch(() => null);
-  const indexed = catalog?.recording(track.id);
-  const id = indexed?.recordingId || track.recordingId || `recording:${track.id}`;
-  let stored;
-  for (const key of new Set([id,track.recordingId,'recording:'+track.id].filter(Boolean))) {
-    stored=await catalogStore.file(key).catch(()=>null);
-    if (stored) break;
-  }
-  signal.throwIfAborted();
-  if (stored) return stored;
-  if (track.sourceType === 'device') throw new DOMException('This local audio copy is unavailable.', 'NotAllowedError');
-  return {sources: candidates(track, indexed, catalog?.artist(track.artistId), signal)};
+  return selectPlaybackSource(track, signal, {
+    mode: networkMode(), readLibrary: () => catalogStore.deviceLibrary(),
+    readFile: id => catalogStore.file(id), readCatalog: loadLocalCatalog, getLoadedCatalog: getLoadedLocalCatalog, candidates
+  });
 }
 
 async function* candidates(track, indexed, artist, signal) {

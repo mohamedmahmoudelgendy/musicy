@@ -6,9 +6,14 @@ import { withTimeout } from './abort.js';
 import { decideRequest, networkMode } from './network-policy.js';
 import { chartEntries, chartFeedKey, createChartFeedStore, feedMessage } from './chart-feed.js';
 import { chartCoverSources } from './chart-artwork.js';
-import { translate as t } from './interface-preferences.js';
+import { translate as t, setInterfaceMessage } from './interface-preferences.js';
+import { catalogStore } from './catalog-store.js';
+import { icon } from './vendor-ui.js';
+import { resolveChartRows, chartQueueEntries } from './chart-actions.js';
+import { isLiked } from './app-state.js';
+import { paintPlaybackIndicators } from './playback-indicator.js';
 
-export async function discover(player, state, buildTrackRow, search, setView) {
+export async function discover(player, state, buildTrackRow, search, setView, { trackContextMenu, toggleLike, openPlaylistPicker } = {}) {
   const catalog = await loadLocalCatalog().catch(() => null);
   const host = document.querySelector('#alphaMixes');
   const seed = await fetch('./global-seed.json').then(r => r.json()).catch(() => []);
@@ -31,7 +36,7 @@ export async function discover(player, state, buildTrackRow, search, setView) {
     button?.focus({ preventScroll: true });
   }
   mixPlay.onclick = () => {
-    if (openedMix?.tracks.length) player.playTrackList(openedMix.tracks, true);
+    if (openedMix?.tracks.length) player.queueTrackList(openedMix.tracks);
   };
   mixPage.querySelector('#mixBack').onclick = () => {
     if (typeof setView !== 'function') return;
@@ -115,6 +120,118 @@ export async function discover(player, state, buildTrackRow, search, setView) {
   let favoriteUntil = 0;
   let favoriteReleases = [];
   let favoriteRequest;
+  let chartJob = null;
+  const controls = page.querySelector('#chartActions');
+  const playAll = page.querySelector('#chartPlayAll');
+  const addAll = page.querySelector('#chartAddAll');
+  const shuffle = page.querySelector('#chartShuffle');
+  const cancel = page.querySelector('#chartCancel');
+  const actionStatus = page.querySelector('#chartActionStatus');
+
+  function activeChart() {
+    return chartEntries(feeds).find(entry => entry.id === selected) || selectedDescriptor;
+  }
+  let loadingChart = false;
+  function chartLoading(snapshot) {
+    return Boolean(snapshot.loading && snapshot.chartOrigin?.id === selected);
+  }
+  function syncChartControls() {
+    const count = activeChart()?.tracks?.length || 0;
+    loadingChart = chartLoading(player.snapshot);
+    playAll.disabled = addAll.disabled = !count || !!chartJob;
+    shuffle.disabled = !!chartJob || (!player.shuffleActive && count < 2);
+    shuffle.setAttribute('aria-pressed', String(player.shuffleActive));
+    shuffle.classList.toggle('active', player.shuffleActive);
+    cancel.hidden = !chartJob && !loadingChart;
+    page.querySelectorAll('.chart-row-action').forEach(button => { button.disabled = !!chartJob; });
+    controls.setAttribute('aria-busy', String(!!chartJob || loadingChart));
+  }
+  function report(key, values) { setInterfaceMessage(actionStatus, key, values); }
+  function cancelChartJob() {
+    if (!chartJob) return;
+    chartJob.abort();
+    chartJob = null;
+    syncChartControls();
+    report('Chart action cancelled.');
+  }
+  document.addEventListener('musicy-view-change', event => {
+    if (event.detail !== 'chart') cancelChartJob();
+  });
+  document.addEventListener('musicy-shuffle-change', syncChartControls);
+  document.addEventListener('musicy-playback-state', event => {
+    if (chartLoading(event.detail) !== loadingChart) syncChartControls();
+  });
+  cancel.onclick = () => {
+    cancelChartJob();
+    if (loadingChart) {
+      player.pausePlayback();
+      report('Chart action cancelled.');
+    }
+  };
+  document.addEventListener('musicy-chart-unavailable', event => {
+    if (state.activeView !== 'chart') return;
+    const chart = activeChart();
+    const origin = event.detail.chartOrigin;
+    const index = origin ? (origin.id === chart?.id ? origin.index : -1)
+      : chartQueueEntries(chart).findIndex(ref => ref.id === event.detail.id);
+    if(index>=0){
+      report('Recording unavailable in Musicy.');
+      const rowStatus=rows.children[index]?.querySelector('.chart-row-status');
+      if(rowStatus) setInterfaceMessage(rowStatus,'Recording unavailable in Musicy.');
+    }
+  });
+  async function runChartAction(action, index = null, expectedRow = null) {
+    if (chartJob || state.activeView !== 'chart') return;
+    if (action === 'shuffle' && player.shuffleActive) {
+      player.shuffleQueue();
+      syncChartControls();
+      return;
+    }
+    const chart = activeChart();
+    if (!chart?.tracks?.length) return;
+    if (expectedRow && chart.tracks[index] !== expectedRow) { report('Chart changed. Try again.'); return; }
+    const entries = chartQueueEntries(chart);
+    if (!entries.length) return;
+    // Queue actions only read chart metadata. No local lookup or audio load
+    // until the existing player selects one reference.
+    if(action==='queue') { player.enqueueTrack(entries[index],false); report('Added to queue'); return; }
+    if(action==='next') { player.enqueueNext(entries[index]); report('Play next'); return; }
+    if(action==='add-all') { player.queueTrackList(entries, { replaceQueue: false }); report('{count} entries queued.',{count:entries.length}); return; }
+    if(action==='shuffle') { player.toggleListShuffle(entries); report('{count} entries queued.',{count:entries.length}); return; }
+    if(action==='play' || action==='play-all') {
+      player.queueTrackList(entries, { startIndex: index });
+      report('{count} entries queued.',{count:entries.length});
+      return;
+    }
+    // Catalog-backed chart entries can be saved without importing a local file.
+    if ((action === 'playlist' || action === 'like') && entries[index]?.sourceType === 'ytmusic') {
+      const track = entries[index];
+      if (action === 'playlist') openPlaylistPicker?.(track);
+      else {
+        toggleLike?.(track);
+        report(isLiked(track.id) ? 'Saved to Liked Songs.' : 'Removed from Liked Songs.');
+      }
+      return;
+    }
+    // Library actions retain the previous strict matching logic, all metadata-only.
+    const controller = new AbortController();
+    chartJob=controller; syncChartControls();
+    try {
+      const result=await resolveChartRows([chart.tracks[index]], () => catalogStore.deviceLibrary(), {signal:controller.signal});
+      if(controller.signal.aborted || chartJob!==controller || state.activeView!=='chart' || activeChart()?.tracks!==chart.tracks) return;
+      const chosen=result[0]?.track;
+      if(!chosen){ report('Recording unavailable in Musicy.'); return; }
+      if(action==='playlist') openPlaylistPicker?.(chosen);
+      if(action==='like') { toggleLike?.(chosen); report(isLiked(chosen.id)?'Saved to Liked Songs.':'Removed from Liked Songs.'); }
+    } catch(error) {
+      if(!controller.signal.aborted) report('Could not read the local library. Try again.');
+    } finally {
+      if(chartJob===controller){ chartJob=null; syncChartControls(); }
+    }
+  }
+  playAll.onclick = () => runChartAction('play-all');
+  addAll.onclick = () => runChartAction('add-all');
+  shuffle.onclick = () => runChartAction('shuffle');
 
   async function feed(path, signal = new AbortController().signal) {
     if (networkMode() === 'offline') throw new Error('Offline mode');
@@ -187,12 +304,18 @@ export async function discover(player, state, buildTrackRow, search, setView) {
     refresh.disabled = record.pending || networkMode() === 'offline';
     refresh.textContent = t(record.pending ? 'Loading…' : record.error ? 'Retry' : 'Refresh');
     const language = document.documentElement.lang;
+    syncChartControls();
     if (chart.tracks.length && renderedRows === chart.tracks && renderedLanguage === language) return;
     renderedRows = chart.tracks;
     renderedLanguage = language;
+    const chartTracks = chartQueueEntries(chart);
     rows.replaceChildren(...chart.tracks.map((track, index) => {
-      // Chart pages present provider metadata only. They never trigger audio transfers.
+      // Reading/rendering rows never resolves or transfers audio.
       const row = el('li', 'chart-metadata-row');
+      row.dataset.chartId = chart.id;
+      row.dataset.chartIndex = String(index);
+      row.dataset.trackId = chartTracks[index]?.id || '';
+      row.dataset.trackTitle = track.title;
       const rank = el('span', 'chart-rank', String(index + 1));
       const cover = el('span', 'chart-row-cover');
       const image = el('img');
@@ -204,8 +327,32 @@ export async function discover(player, state, buildTrackRow, search, setView) {
       const artist = el('small', '', track.artist || t('Unknown artist'));
       name.dir = artist.dir = 'auto';
       info.append(name, artist);
+      const rowStatus = el('small', 'chart-row-status');
+      rowStatus.setAttribute('role', 'status');
+      info.append(rowStatus);
+      const playbackStatus = el('small', 'playback-row-status');
+      info.append(playbackStatus);
       if (track.sourceLabel) info.append(el('small', 'chart-track-source', track.sourceLabel));
-      row.append(rank, cover, info);
+      const play = el('button', 'icon-btn chart-row-action', icon('play'));
+      play.type = 'button';
+      play.dataset.chartPlay = '';
+      play.setAttribute('aria-label', t('Play now') + ': ' + track.title);
+      play.title = t('Play now');
+      play.onclick = () => {
+        if (row.getAttribute('aria-current') === 'true') {
+          player.togglePlayPause();
+        } else runChartAction('play', index, track);
+      };
+      const actions = () => [
+        { glyph: 'play', label: 'Play now', action: () => runChartAction('play', index, track) },
+        { glyph: 'queue-add', label: 'Add to queue', action: () => runChartAction('queue', index, track) },
+        { glyph: 'queue-add', label: 'Play next', action: () => runChartAction('next', index, track) },
+        { glyph: 'playlist-add', label: 'Add to playlist', action: () => runChartAction('playlist', index, track) },
+        { glyph: 'heart', label: 'Toggle local favorite', action: () => runChartAction('like', index, track) }
+      ];
+      const more = trackContextMenu?.customMoreButton(track.title, actions);
+      row.append(rank, cover, info, play);
+      if (more) { more.classList.add('chart-row-action'); row.append(more); }
       return row;
     }));
     if (!chart.tracks.length && !record.pending) {
@@ -213,6 +360,8 @@ export async function discover(player, state, buildTrackRow, search, setView) {
         ? 'There is no cached chart for this session.' : 'No matching chart entries available.'));
       rows.append(message);
     }
+    syncChartControls();
+    paintPlaybackIndicators(player.snapshot);
   }
 
   function refreshSource(chart, force = false) {
@@ -229,6 +378,8 @@ export async function discover(player, state, buildTrackRow, search, setView) {
     const chart = chartEntries(feeds).find(entry => entry.id === id);
     if (!chart || typeof setView !== 'function') return;
     rememberHomePosition();
+    cancelChartJob();
+    report('');
     selected = id;
     selectedDescriptor = { ...chart, tracks: [] };
     setView('chart');

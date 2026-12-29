@@ -930,9 +930,37 @@ img.artwork-empty { visibility: hidden; }
 .chart-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .chart-status-bar p { margin: 5px 0; }
 .chart-metadata-list { list-style: none; margin: 8px 0 0; padding: 0; }
-.chart-metadata-row { display: grid; grid-template-columns: 30px 42px minmax(0,1fr); gap: 10px; align-items: center; min-height: 58px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.chart-metadata-row { display: grid; grid-template-columns: 24px 40px minmax(0,1fr) 44px 44px; gap: 5px; align-items: center; min-height: 58px; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+#viewChart { gap: 8px; }
+#viewChart .chart-note { margin: 4px 0; }
+#chartActionStatus:empty { display: none; }
+.chart-action-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0; }
+.chart-action-bar button { min-height: 44px; }
+button.collection-play { display: inline-flex; align-items: center; justify-content: center; width: 56px; min-width: 56px; height: 56px; min-height: 56px; padding: 0; border-radius: 50%; flex-shrink: 0; }
+button.collection-play .ui-icon { width: 27px; height: 27px; }
+button.collection-tool { display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; flex-shrink: 0; }
+button.collection-tool .ui-icon { width: 24px; height: 24px; }
+button.collection-tool[aria-pressed="true"] { color: var(--accent); position: relative; }
+button.collection-tool[aria-pressed="true"]::after { content: ''; position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.chart-action-bar [aria-pressed="true"], #playerShuffleBtn[aria-pressed="true"], #shuffleQueueBtn[aria-pressed="true"], #mobileShuffleBtn[aria-pressed="true"], [data-list-shuffle][aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
+.chart-metadata-row .chart-row-action { width: 44px; height: 44px; min-width: 44px; }
+.chart-choice-dialog { max-width: min(92vw, 480px); max-height: 80vh; overflow: auto; padding: 20px; color: var(--text); background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px; }
+.chart-choice-dialog button { display: block; width: 100%; margin: 8px 0; white-space: normal; }
 .chart-row-cover { display: block; aspect-ratio: 1; overflow: hidden; border-radius: 6px; background: var(--bg-elevated); }
 .chart-rank { font-variant-numeric: tabular-nums; color: var(--accent); text-align: center; font-weight: 700; }
 .chart-track-info { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .chart-track-info small { color: var(--text-muted); }
+.chart-row-status:empty { display: none; }
+.chart-row-status:not(:empty) { color: var(--accent); }
+.chart-metadata-row.playback-current, .queue-item.playback-current {
+  background: linear-gradient(to right, color-mix(in srgb, var(--accent) 20%, var(--bg-surface)) var(--playback-progress, 0%), var(--bg-surface) var(--playback-progress, 0%));
+  box-shadow: inset 3px 0 var(--accent);
+}
+:dir(rtl) .chart-metadata-row.playback-current, :dir(rtl) .queue-item.playback-current {
+  background: linear-gradient(to left, color-mix(in srgb, var(--accent) 20%, var(--bg-surface)) var(--playback-progress, 0%), var(--bg-surface) var(--playback-progress, 0%));
+  box-shadow: inset -3px 0 var(--accent);
+}
+.playback-current .chart-track-info strong, .playback-current .queue-title,
+.playback-row-status { color: var(--accent); }
+.playback-row-status:empty { display: none; }
 .chart-track-info .chart-track-source { font-size: .72rem; }

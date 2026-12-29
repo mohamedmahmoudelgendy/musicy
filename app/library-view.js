@@ -4,6 +4,8 @@ import { state } from './app-state.js';
 import { collectionThumbnail, playlistArtwork } from './collection-artwork.js';
 import { appendArtwork, el, iconButton, sourceBadge } from './ui-elements.js';
 import { icon } from './vendor-ui.js';
+import { translate as t } from './interface-preferences.js';
+import { createListShuffleButton, refreshListShuffleButtons } from './player-controls.js';
 import { libraryTrackRows, moveLibraryTrack, playlistOccurrences, removeLibraryTracks } from './library-order.js';
 
 function setLibraryTab(tab) {
@@ -82,6 +84,12 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
   const likedTools = createTrackToolbar(els.likedSongsList, 'Favorites', 'Recently liked', () => renderFavorites(els.likedSongsList, likedTools));
   const libraryLikedTools = createTrackToolbar(els.libraryLikedList, 'Favorites', 'Recently liked', () => renderFavorites(els.libraryLikedList, libraryLikedTools));
   const playlistTools = createTrackToolbar(els.playlistTracksList, 'playlist', 'Playlist order', renderPlaylistTracks);
+  const devicePlayAll = iconButton('play', t('Play all'), () => player.queueTrackList(deviceTools.rows(deviceTracks).map(({track}) => track)), { className: 'btn btn-primary icon-action collection-play', filled: true });
+  devicePlayAll.dataset.label = devicePlayAll.dataset.tooltip = 'Play all';
+  deviceTools.wrapper.append(devicePlayAll, createListShuffleButton(player, () => deviceTools.rows(deviceTracks).map(({track}) => track)));
+  els.playAllLikedBtn.after(createListShuffleButton(player, () => state.likedTracks));
+  els.playAllLikedLibBtn.after(createListShuffleButton(player, () => state.likedTracks));
+  els.playPlaylistBtn.after(createListShuffleButton(player, () => currentPlaylist()?.tracks || []));
   const manageBar = el('div', 'playlist-manage-bar');
   const manage = libraryButton('Manage playlist', () => {
     editing = !editing;
@@ -122,8 +130,11 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
 
   function renderDeviceTracks() {
     const rows = deviceTools.rows(deviceTracks);
+    devicePlayAll.disabled = !rows.length;
+    refreshListShuffleButtons();
     deviceTools.status.textContent = deviceReady ? rows.length + ' of ' + deviceTracks.length + ' local files' : 'Loading local files...';
-    deviceHost.replaceChildren(...rows.map(({ track }) => buildTrackRow(track, {
+    deviceHost.replaceChildren(...rows.map(({ track }, position) => buildTrackRow(track, {
+      playFromList: () => player.queueTrackList(rows.map(item => item.track), { startIndex: position, localSelection: true }),
       artworkFallback: false,
       renderCredits: sub => sub.append(el('span', '', track.artist || 'Unknown artist'), el('span', 'source-badge', 'On device'))
     })));
@@ -140,8 +151,11 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
 
   function renderFavorites(host, tools) {
     const rows = tools.rows(state.likedTracks);
+    refreshListShuffleButtons();
     tools.status.textContent = rows.length + ' of ' + state.likedTracks.length + ' favorites';
-    host.replaceChildren(...rows.map(({ track }) => buildTrackRow(track)));
+    host.replaceChildren(...rows.map(({ track }, position) => buildTrackRow(track, {
+      playFromList: track.sourceType === 'device' ? () => player.queueTrackList(rows.map(item => item.track), { startIndex: position, localSelection: true }) : undefined
+    })));
     if (!rows.length) host.append(el('div', 'empty-box', state.likedTracks.length ? 'No matching favorites.' :
       'Tap the heart icon to add favorites. Favorites are not necessarily stored audio files.'));
   }
@@ -200,6 +214,7 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
     const ids = new Set(pl.tracks.map(track => track.occurrenceId));
     for (const id of selected) if (!ids.has(id)) selected.delete(id);
     const rows = playlistTools.rows(pl.tracks);
+    refreshListShuffleButtons();
     updateManageStatus(rows, pl);
     els.playlistViewSummary.textContent = pl.tracks.length + ' song(s) · Saved locally';
     const list = els.playlistTracksList;
@@ -211,6 +226,10 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
     }
     for (const { track, index } of rows) {
       const row = buildTrackRow(track, {
+        playFromList: track.sourceType === 'device' ? () => {
+          const actual = pl.tracks.findIndex(item => item.occurrenceId === track.occurrenceId);
+          if (actual >= 0) player.queueTrackList(pl.tracks, { startIndex: actual, localSelection: true });
+        } : undefined,
         onRemoveFromContext: () => {
           const actual = pl.tracks.findIndex(item => item.occurrenceId === track.occurrenceId);
           if (actual < 0 || !confirm('Remove this track from the playlist? Local audio files will be kept.')) return;
@@ -373,7 +392,7 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
         playFab.title = `Play ${pl.name}`;
         playFab.addEventListener('click', (e) => {
           e.stopPropagation();
-          player.playTrackList(pl.tracks, true);
+          player.queueTrackList(pl.tracks);
         });
         art.appendChild(playFab);
 

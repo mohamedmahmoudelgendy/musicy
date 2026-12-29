@@ -70,11 +70,12 @@ export function createSearchTrackRow({ buildTrackRow, openCollection, getCatalog
     sub.append(load);
   }
 
-  return (track) => {
+  return (track, playFromList) => {
     const known = details.get(track.id);
     const result = known ? { ...track, ...known, metadataSources: metadataSources(track) } : track;
     return buildTrackRow(result, {
       artworkFallback: false,
+      playFromList: typeof playFromList === 'function' ? playFromList : undefined,
       onChoose,
       renderCredits: (sub, artwork) => renderCredits(sub, artwork, result, Boolean(known))
     });

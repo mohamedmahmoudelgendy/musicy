@@ -4,6 +4,8 @@ import {
   allowArtwork, allowsNetworkRequest, decideRequest, installNetworkPolicy, setArtworkPolicy,
   setNetworkMode, setOptionalNetworkEnabled
 } from '../app/network-policy.js';
+import { chartQueueEntries } from '../app/chart-actions.js';
+import { selectPlaybackSource } from '../app/playback-source.js';
 
 const base = 'http://127.0.0.1:41735/';
 const image = 'https://i.ytimg.com/vi/fixture/cover.jpg';
@@ -68,4 +70,32 @@ test('switching offline cancels pending online fetches and blocks external and p
     setNetworkMode('saver');
     setArtworkPolicy('auto');
   }
+});
+
+test('chart source selection keeps offline I/O local and rejects ambiguous legacy matches', async () => {
+  const [legacy, online] = chartQueueEntries({ id: 'fixture', tracks: [
+    { title: 'Fixture track', artist: 'Fixture artist' },
+    { id: 'yt-Fixture0001', title: 'Fixture track', artist: 'Fixture artist' }
+  ] });
+  const device = { ...legacy, id: 'device-fixture', sourceType: 'device', recordingId: 'recording:device-fixture' };
+  const blob = new Blob(['local fixture']);
+  const calls = [];
+  let tracks = [device];
+  const dependencies = {
+    mode: 'offline',
+    readLibrary: async () => { calls.push('library'); return { tracks }; },
+    readFile: async id => { calls.push(id); return { blob, local: true }; },
+    readCatalog: async () => { calls.push('catalog'); return null; },
+    candidates: track => { calls.push(track.id); return []; }
+  };
+  const signal = new AbortController().signal;
+  assert.equal((await selectPlaybackSource(legacy, signal, dependencies)).matchedTrack, device);
+  assert.deepEqual(calls.splice(0), ['library', device.recordingId]);
+  assert.equal((await selectPlaybackSource(online, signal, dependencies)).blob, blob);
+  assert.deepEqual(calls.splice(0), [online.recordingId]);
+  tracks = [device, { ...device, id: 'device-duplicate', recordingId: 'recording:device-duplicate' }];
+  await assert.rejects(selectPlaybackSource(legacy, signal, dependencies), /Recording unavailable/);
+  assert.deepEqual(calls.splice(0), ['library']);
+  await selectPlaybackSource(legacy, signal, { ...dependencies, mode: 'normal' });
+  assert.deepEqual(calls.splice(0), ['library', legacy.id]);
 });
