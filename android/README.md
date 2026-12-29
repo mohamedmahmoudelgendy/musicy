@@ -58,6 +58,17 @@ match the APK's versionCode), attach the signed file as `Musicy-android.apk`, an
 as a stable, latest release. Do not check signing keys or APK files into source control.
 Existing copies before build 18 need a manual update to get the update checker.
 
+For the current published installation line, the signing certificate is the
+existing local Android debug certificate. On the machine holding that same
+key, build the release variant with:
+
+    .\gradlew.bat :app:assembleRelease -PmusicyUseExistingDebugKeyForRelease=true
+
+This opt-in uses the machine's existing debug key to retain update compatibility.
+Verify its certificate SHA-256 against the published APK before uploading.
+The default release build remains unsigned. Keep the signing key private and
+back it up securely. A different key cannot update existing installations.
+
 ## Preview UI changes on the emulator
 
 Start the MusicyQA emulator and open the installed Musicy debug app once so it

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chartQueueEntries, matchesChartOccurrence } from '../app/chart-actions.js';
 import { Playback } from '../app/playback.js';
+import { listeningAudio, cachedListeningAudio } from '../app/listening-cache.js';
+import { combineSignals } from '../app/abort.js';
 
 const chart = {id:'trending-now', tracks:[
   {id:'yt-abcdefghijk',title:'A',artist:'Fixture'},
@@ -48,7 +50,7 @@ test('all failed chart occurrences stop even with repeat-all enabled', async () 
   assert.deepEqual(loads,['A','B','A']);
 });
 
-function playbackHarness({ loadTrack, onPlay, timeoutSignal } = {}) {
+function playbackHarness({ loadTrack, onLoad, onPlay, timeoutSignal } = {}) {
   const loads = [];
   const listened = [];
   const state = { queue: [], currentIndex: -1, repeatMode: 'all', shuffleOrder: null, volume: 1, muted: false };
@@ -56,7 +58,11 @@ function playbackHarness({ loadTrack, onPlay, timeoutSignal } = {}) {
     src: '', paused: true, currentTime: 0, duration: NaN,
     pause() { this.paused = true; },
     removeAttribute() { this.src = ''; },
-    load() { this.error = null; },
+    load() {
+      this.error = null;
+      this.readyState = 0;
+      if (this.src) onLoad?.(this);
+    },
     play() {
       if (onPlay) return onPlay(this);
       this.paused = false;
@@ -168,4 +174,82 @@ test('autoplay denial pauses the selected item and recording starts only after a
   assert.deepEqual(listened, [state.queue[0].uid]);
   assert.equal(player.snapshot.playing, true);
   assert.equal(Object.isFrozen(player.snapshot.chartOrigin), true);
+});
+
+test('a stalled chart candidate leaves time for another source on the same occurrence', async () => {
+  const clocks = [];
+  const { player, audio, loads, listened, state } = playbackHarness({
+    loadTrack: () => ({ sources: [{ url: 'fixture:slow' }, { url: 'fixture:valid' }] }),
+    onLoad(audio) {
+      if (audio.src !== 'fixture:valid') return;
+      audio.readyState = 1;
+      audio.duration = 180;
+    },
+    timeoutSignal(signal, ms) {
+      const clock = new AbortController();
+      clocks.push({ clock, ms });
+      return combineSignals(signal, clock.signal);
+    }
+  });
+  await wait();
+  assert.deepEqual(clocks.map(({ ms }) => ms), [35000, 8000]);
+  clocks[1].clock.abort(new DOMException('Fixture timeout', 'TimeoutError'));
+  await wait();
+  assert.deepEqual(clocks.map(({ ms }) => ms), [35000, 8000, 8000, 8000]);
+  assert.deepEqual(loads, [state.queue[0].uid]);
+  assert.deepEqual(listened, [state.queue[0].uid]);
+  assert.equal(player.snapshot.playing, true);
+  assert.equal(audio.src, 'fixture:valid');
+});
+
+test('a broken cached stream retries the same source once after metadata succeeded', async () => {
+  const url = 'fixture:cached';
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('truncated', { headers: { 'Content-Type': 'audio/wav' } });
+  try { await listeningAudio(url, new AbortController().signal); }
+  finally { globalThis.fetch = nativeFetch; }
+  const starts = [];
+  const { player, audio, loads, listened, state } = playbackHarness({
+    loadTrack: () => ({ sources: [{ url }] }),
+    onLoad(audio) {
+      audio.readyState = 1;
+      audio.duration = 180;
+    },
+    onPlay(audio) {
+      starts.push(audio.src);
+      if (audio.src.startsWith('blob:')) return Promise.reject(new DOMException('Fixture decode error', 'NotSupportedError'));
+      audio.paused = false;
+      return Promise.resolve();
+    }
+  });
+  await wait();
+  assert.equal(starts.length, 2);
+  assert.match(starts[0], /^blob:/);
+  assert.equal(starts[1], url);
+  assert.equal(cachedListeningAudio(url), undefined);
+  assert.equal(audio.src, url);
+  assert.deepEqual(loads, [state.queue[0].uid]);
+  assert.deepEqual(listened, [state.queue[0].uid]);
+  assert.equal(player.snapshot.playing, true);
+});
+
+test('clearing the queue discards a stalled source and any late result', async () => {
+  let sourceSignal;
+  let finish;
+  const { player, audio, state, listened } = playbackHarness({
+    loadTrack(track, signal) {
+      sourceSignal = signal;
+      return new Promise(resolve => { finish = resolve; });
+    }
+  });
+  await wait();
+  player.clearQueue();
+  assert.equal(sourceSignal.aborted, true);
+  finish({ url: 'fixture:late' });
+  await wait();
+  assert.deepEqual(state.queue, []);
+  assert.equal(state.currentIndex, -1);
+  assert.equal(player.snapshot.status, 'idle');
+  assert.equal(audio.src, '');
+  assert.deepEqual(listened, []);
 });

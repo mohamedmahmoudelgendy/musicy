@@ -16,6 +16,7 @@ export function renderQueues(player, trackContextMenu) {
     button.title = label;
   }
   const count = state.queue.length;
+  for (const button of [els.clearQueueBtn, els.mobileClearBtn]) button.disabled = count === 0;
   els.queueCountLabel.textContent = `(${count})`;
   els.mobQueueCount.textContent = String(count);
 
@@ -99,8 +100,22 @@ export function renderQueues(player, trackContextMenu) {
 export function bindQueueControls(player) {
   els.shuffleQueueBtn.addEventListener('click', () => player.shuffleQueue());
   els.mobileShuffleBtn.addEventListener('click', () => player.shuffleQueue());
-  els.clearQueueBtn.addEventListener('click', () => { if (confirm(t('Clear the playback queue? Likes and playlists will not change.'))) player.clearQueue(); });
-  els.mobileClearBtn.addEventListener('click', () => { if (confirm(t('Clear the playback queue? Likes and playlists will not change.'))) player.clearQueue(); });
+  const notice = el('p', 'account-sync-notice visually-hidden');
+  notice.setAttribute('role', 'status');
+  document.body.append(notice);
+  let dismiss;
+  const clear = () => {
+    if (!state.queue.length) return;
+    player.clearQueue();
+    notice.classList.remove('visually-hidden');
+    notice.textContent = t('Queue cleared.');
+    clearTimeout(dismiss);
+    dismiss = setTimeout(() => {
+      notice.classList.add('visually-hidden');
+      notice.textContent = '';
+    }, 4000);
+  };
+  for (const button of [els.clearQueueBtn, els.mobileClearBtn]) button.addEventListener('click', clear);
   els.toggleQueueBtn.addEventListener('click', () => {
     const collapsed = els.appShell.classList.toggle('queue-collapsed');
     els.toggleQueueBtn.setAttribute('aria-expanded', String(!collapsed));

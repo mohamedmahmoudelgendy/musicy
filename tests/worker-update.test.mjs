@@ -5,6 +5,8 @@ import vm from 'node:vm';
 
 const base = 'http://localhost:41735/';
 const body = await readFile(new URL('../app/sw.js', import.meta.url), 'utf8');
+const activeCache = /^const CACHE_NAME = '([^']+)'/m.exec(body)[1];
+const previousCaches = ['alpha-music-v19-preview.10', 'alpha-music-v19-preview.11', 'alpha-music-v19-preview.12'];
 
 function setup({ rejectInstall = false } = {}) {
   const handlers = new Map();
@@ -30,7 +32,7 @@ function setup({ rejectInstall = false } = {}) {
     },
     caches: {
       open: async () => cache,
-      keys: async () => ['alpha-music-v19-preview.10', 'alpha-music-v19-preview.11', 'alpha-music-v19-preview.12', 'unrelated'],
+      keys: async () => [...previousCaches, activeCache, 'unrelated'],
       delete: async name => { deleted.push(name); }
     },
     fetch: async () => { network++; return 'network version'; }
@@ -57,7 +59,7 @@ test('install caches the complete bundle, waits for tabs to close, and keeps she
   const sw = setup();
   await sw.lifecycle('install');
   assert.ok(sw.preload.length > 65);
-  for (const asset of ['playback-source.js', 'recording-metadata.js', 'search-history.js']) {
+  for (const asset of ['playback-diagnostics.js', 'playback-source.js', 'recording-metadata.js', 'search-history.js']) {
     assert.ok(sw.preload.some(request => request.url === base + asset));
   }
   for (const request of sw.preload) {
@@ -74,7 +76,7 @@ test('install caches the complete bundle, waits for tabs to close, and keeps she
   assert.equal(sw.fetch('sqlite3.wasm', { headers: { Range: 'bytes=0-3' } }), undefined);
   assert.equal(sw.fetch('https://example.org/app.js'), undefined);
   await sw.lifecycle('activate');
-  assert.deepEqual(sw.deleted, ['alpha-music-v19-preview.10', 'alpha-music-v19-preview.11']);
+  assert.deepEqual(sw.deleted, previousCaches);
 });
 
 test('an incomplete shell does not activate or delete the previous version', async () => {

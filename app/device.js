@@ -25,7 +25,7 @@ export async function downloadRecording(track, { temporary = false } = {}) {
         const blob = await listeningAudio(source.downloadUrl || source.url, signal, { ...track, cacheId: id });
         const url = URL.createObjectURL(blob);
         try {
-          await chooseRecordingAudio(probe,{sources:[{url}]},signal);
+          await chooseRecordingAudio(probe,{sources:[{url}],local:true},signal);
         } finally {
           URL.revokeObjectURL(url);
         }

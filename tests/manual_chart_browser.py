@@ -4,16 +4,19 @@ from pathlib import Path
 from urllib.parse import urlsplit, unquote, parse_qs
 from io import BytesIO
 import json
+import re
+from statistics import median
 import wave
 import mimetypes
 from playwright.sync_api import sync_playwright
 
 APP=Path(__file__).resolve().parents[1]/'app'
 fixture='''
-import { state } from './app-state.js';
+import { persist, state } from './app-state.js';
 import { els } from './app-dom.js';
 import { importFile, editImportedTrack } from './device.js';
 import { catalogStore } from './catalog-store.js';
+import { chartRecordingMetadata } from './recording-metadata.js';
 function silentWav(title,seconds) {
   const rate=8000;
   const size=seconds*rate*2;
@@ -41,7 +44,7 @@ localStorage.setItem('musicy-chart-metadata-v2',JSON.stringify({
 }));
 }
 const files=[];
-const fixture={files,state,audio:els.audioEl};
+const fixture={files,state,persist,catalogStore,chartRecordingMetadata,audio:els.audioEl};
 const readFile=catalogStore.file.bind(catalogStore);
 catalogStore.file=id=>{
   files.push(id);
@@ -51,8 +54,11 @@ catalogStore.file=id=>{
 };
 const snapshots=[];
 document.addEventListener('musicy-playback-state', event=>snapshots.push(event.detail));
+const diagnostics=[];
+document.addEventListener('musicy-audio-diagnostic', event=>diagnostics.push(event.detail));
 await import('./app.js');
 fixture.snapshots=snapshots;
+fixture.diagnostics=diagnostics;
 window.fixture=fixture;
 '''
 html=(APP/'index.html').read_text(encoding='utf-8').replace('<script type="module" src="./app.js"></script>','<script type="module">'+fixture+'</script>')
@@ -86,10 +92,24 @@ with sync_playwright() as p:
             elif url.path=='/api/global/browse':
                 route.fulfill(json={'playlists': []})
             elif url.path=='/api/global/search':
-                assert parse_qs(url.query).get('q') == [legacy['artist']+' '+legacy['title']]
-                route.fulfill(json={'songs': {'tracks': [{**legacy, 'videoId': legacy_id}]}})
+                phrase = parse_qs(url.query).get('q', [''])[0]
+                row = {**legacy, 'videoId': legacy_id} if phrase == legacy['artist']+' '+legacy['title'] else direct
+                route.fulfill(json={'songs': {'tracks': [row]}, 'artists': [], 'albums': []})
+            elif url.path=='/api/albumaty/search':
+                route.fulfill(json={'tracks': []})
             elif url.path in ('/api/youtube-audio/'+direct['videoId'], '/api/youtube-audio/'+legacy_id):
-                route.fulfill(status=200,body=silent,content_type='audio/wav')
+                span = re.fullmatch(r'bytes=(\d+)-(\d*)', route.request.headers.get('range', ''))
+                if not span:
+                    route.fulfill(status=200, body=silent, content_type='audio/wav', headers={'Accept-Ranges': 'bytes'})
+                else:
+                    start, stop = span.groups()
+                    start = int(start)
+                    stop = min(int(stop) if stop else len(silent)-1, len(silent)-1)
+                    if start > stop:
+                        route.fulfill(status=416, headers={'Content-Range': f'bytes */{len(silent)}'})
+                    else:
+                        route.fulfill(status=206, body=silent[start:stop+1], content_type='audio/wav',
+                                      headers={'Accept-Ranges': 'bytes', 'Content-Range': f'bytes {start}-{stop}/{len(silent)}'})
             else:
                 route.abort()
             return
@@ -103,7 +123,7 @@ with sync_playwright() as p:
         page.wait_for_function('window.fixture !== undefined',timeout=30000)
     except Exception:
         print('Browser errors:',errors);print('Last routes:',requests[-20:]);raise
-    page.locator('[data-chart-id="trending-now"]').click()
+    page.locator('button[data-chart-id="trending-now"]').click()
     rows=page.locator('#chartRows .chart-metadata-row')
     assert rows.count()==4
     assert page.locator('#chartPlayAll').is_enabled()
@@ -113,7 +133,7 @@ with sync_playwright() as p:
 
     def playing(index):
         page.wait_for_function("""index => fixture.snapshots.at(-1)?.playing &&
-            fixture.snapshots.at(-1).chartOrigin.index === index""", arg=index)
+            fixture.snapshots.at(-1).chartOrigin?.index === index""", arg=index)
 
     titles=['Fixture Alpha','Fixture Beta','Fixture Alpha','Fixture Absent']
     assert page.evaluate('fixture.files.length') == 0
@@ -169,6 +189,25 @@ with sync_playwright() as p:
     assert page.evaluate('!fixture.audio.src')
     assert 'Chart action cancelled' in page.locator('#chartActionStatus').inner_text()
 
+    page.evaluate("""fixture.persist(undefined, {
+        likedTracks: [fixture.state.queue[0]],
+        playlists: [{id: 'fixture-playlist', name: 'Fixture playlist', tracks: [fixture.state.queue[0]]}]
+    }); fixture.deferFile=true; fixture.releaseFile=undefined""")
+    rows.nth(1).locator('[data-chart-play]').click()
+    page.wait_for_function("fixture.snapshots.at(-1)?.loading && typeof fixture.releaseFile === 'function'")
+    page.locator('#mobNavQueue').click()
+    dialogs=[]
+    page.on('dialog', lambda dialog: (dialogs.append(dialog.type), dialog.dismiss()))
+    page.locator('#mobileClearBtn').click()
+    page.evaluate('fixture.releaseFile()')
+    assert page.get_by_role('status').get_by_text('Queue cleared.', exact=True).is_visible()
+    assert page.locator('#mobileClearBtn').is_disabled()
+    assert page.locator('#clearQueueBtn').is_disabled()
+    assert page.evaluate("""!fixture.audio.src && fixture.audio.paused && fixture.state.queue.length === 0 &&
+        fixture.state.likedTracks.length === 1 && fixture.state.playlists.length === 1""")
+    assert page.evaluate('async () => (await fixture.catalogStore.deviceLibrary()).tracks.length') == 2
+    assert not dialogs
+
     page.locator('#mobNavSearch').click()
     search=page.locator('#searchInput')
     history="JSON.parse(localStorage.getItem('musicy-recent-searches') || '[]')"
@@ -197,11 +236,11 @@ with sync_playwright() as p:
     errors.clear()
     context=browser.new_context(viewport={'width':390,'height':750},is_mobile=True,has_touch=True,service_workers='block')
     context.add_init_script("localStorage.setItem('musicy-network-mode-v1','normal');")
+    context.route('**/*',handle)
     page=context.new_page()
     page.on('pageerror',lambda error:errors.append(str(error)))
-    page.route('**/*',handle)
     page.goto('http://localhost/?online')
-    page.locator('[data-chart-id="trending-now"]').click()
+    page.locator('button[data-chart-id="trending-now"]').click()
     rows=page.locator('#chartRows .chart-metadata-row')
     rows.nth(1).wait_for()
     assert not any('/api/youtube-audio/' in url or '/api/global/search?' in url for url in requests)
@@ -215,7 +254,85 @@ with sync_playwright() as p:
     assert page.evaluate('fixture.audio.src').endswith('/api/youtube-audio/'+legacy_id+'?quality=normal')
     assert sum('/api/global/search?' in url for url in requests)==1
     assert page.evaluate(history)==[]
+
+    # Select the same recording from Search and then Trending before closing.
+    page.locator('#mobNavSearch').click()
+    page.locator('#searchInput').fill(direct['title'])
+    page.locator('#searchInput').press('Enter')
+    page.get_by_role('button', name='Play '+direct['title'], exact=True).first.click()
+    page.wait_for_function("fixture.snapshots.at(-1)?.playing && fixture.snapshots.at(-1)?.id === 'yt-Fixture0001'")
+    assert page.evaluate('fixture.audio.src').endswith('/api/youtube-audio/'+direct['videoId']+'?quality=normal')
+    page.locator('#mobilePlayerCloseBtn').click()
+    page.locator('#mobNavHome').click()
+    page.locator('button[data-chart-id="trending-now"]').click()
+    page.locator('#chartPlayAll').click()
+    playing(0)
+    page.evaluate('fixture.audio.currentTime = 2')
+    page.wait_for_function('!fixture.audio.seeking && fixture.audio.currentTime >= 2', timeout=5000)
+    page.evaluate('fixture.persist()')
+    chart_cache = page.evaluate("localStorage.getItem('musicy-chart-metadata-v2')")
+    assert chart_cache
+    selection = page.evaluate('fixture.state.queue[fixture.state.currentIndex]')
+    assert page.evaluate('track => fixture.chartRecordingMetadata(track).videoId', selection) == direct['videoId']
+    context.add_init_script("sessionStorage.setItem('musicy-playback-diagnostics','1');")
+    times = {'cold': [], 'warm': []}
+    for cycle in range(10):
+        cold = cycle % 2 == 0
+        if cold:
+            page.evaluate("localStorage.removeItem('musicy-chart-metadata-v2')")
+        else:
+            page.evaluate("cache => localStorage.setItem('musicy-chart-metadata-v2', cache)", chart_cache)
+        page.close()
+        page = context.new_page()
+        page.on('pageerror',lambda error:errors.append(str(error)))
+        page.goto('http://localhost/?online')
+        page.wait_for_function('window.fixture?.state.currentIndex >= 0')
+        restored = page.evaluate('fixture.state.queue[fixture.state.currentIndex]')
+        for key in ('id', 'uid', 'recordingId', 'sourceType', 'chartOrigin'):
+            assert restored[key] == selection[key]
+        assert page.evaluate('track => fixture.chartRecordingMetadata(track).videoId', restored) == direct['videoId']
+        assert page.evaluate('fixture.snapshots.at(-1)?.position >= 2 && !fixture.audio.src')
+        if cycle in (0, 1):
+            body = '' if cycle == 0 else 'RIFF truncated fixture'
+            page.evaluate('''([id, body]) => fixture.catalogStore.cacheFile(id, {
+                title: 'Fixture', local: true, blob: new Blob([body], {type:'audio/wav'})
+            })''', [selection['recordingId'], body])
+        page.locator('#mobNavQueue').click()
+        page.locator('#mobileQueueList [data-queue-play]').click()
+        playing(0)
+        assert page.evaluate('fixture.audio.currentTime >= 2')
+        samples = page.evaluate('fixture.diagnostics')
+        times['cold' if cold else 'warm'].append(next(event['elapsedMs'] for event in samples if event['stage']=='playing'))
+        assert all(set(event) <= {'id', 'stage', 'elapsedMs', 'kind', 'code', 'phase', 'denied', 'timedOut', 'status'} for event in samples)
+        assert len({event['id'] for event in samples}) == 1
+        assert any(parse_qs(urlsplit(url).query).get('attempt') == [samples[0]['id']] for url in requests)
+        if cycle == 1:
+            assert any(event.get('kind') == 'temporary' for event in samples)
+            assert any(event['stage'] == 'retry' for event in samples)
+        if cycle in (0, 1):
+            page.evaluate('id => fixture.catalogStore.removeTemporaryAudio(id)', selection['recordingId'])
+    print('PASS Chromium chart reopen 10/10, audio startup median/max ms:',
+          {temperature: (median(samples), max(samples)) for temperature, samples in times.items()})
+
+    page.locator('#mobileClearBtn').click()
+    assert page.get_by_role('status').get_by_text('Queue cleared.', exact=True).is_visible()
+    assert page.evaluate('fixture.audio.paused && !fixture.audio.src')
+    page.reload()
+    page.wait_for_function('window.fixture !== undefined')
+    assert page.evaluate('fixture.state.queue.length === 0 && fixture.state.currentIndex === -1')
+
+    page.set_viewport_size({'width':1280,'height':850})
+    page.locator('button[data-chart-id="trending-now"]').click()
+    page.locator('#chartRows [data-chart-play]').first.click()
+    playing(0)
+    page.locator('#playPauseBtn').click()
+    page.wait_for_function("fixture.snapshots.at(-1)?.status === 'paused'")
+    page.locator('#clearQueueBtn').click()
+    assert page.get_by_role('status').get_by_text('Queue cleared.', exact=True).is_visible()
+    assert page.locator('#clearQueueBtn').is_disabled()
+    assert page.evaluate('fixture.state.queue.length === 0 && fixture.audio.paused && !fixture.audio.src')
+
     assert not errors, errors
     assert all(urlsplit(url).netloc=='localhost' for url in requests),requests
-    print('PASS real app: ID-based chart playback and legacy lookup with mocked providers, silent fixtures, no search history entries.')
+    print('PASS real app: mocked Trending and Search playback, legacy lookup, cold and warm reopen, and queue clearing while loading, playing and paused.')
     browser.close()

@@ -2,12 +2,15 @@
 import albumaty_provider
 import providers
 import network_usage
-import functools
 import json
+import logging
 import re
+from collections import OrderedDict
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urlsplit, parse_qs
+from requests import RequestException
 import sys
 
 if sys.platform != 'android':
@@ -24,9 +27,15 @@ CONTENT_POLICY = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
                   "font-src 'self' data:; worker-src 'self'; frame-src 'none'; frame-ancestors 'none'; "
                   "base-uri 'none'; object-src 'none'; form-action 'self'")
 
-@functools.lru_cache(maxsize=150)
-def audio_format(video, quality, cache_window):
-    with YoutubeDL({'quiet': True, 'no_warnings': True, 'socket_timeout': 10}) as client:
+_audio_formats = OrderedDict()
+_audio_formats_lock = Lock()
+_extractor_logger = logging.Logger('musicy.extractor', level=logging.CRITICAL + 1)
+_attempt_id = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+
+
+def audio_format(video, quality):
+    with YoutubeDL({'quiet': True, 'no_warnings': True, 'socket_timeout': 10,
+                    'logger': _extractor_logger}) as client:
         info = client.extract_info('https://www.youtube.com/watch?v='+video, download=False)
     formats = [f for f in info.get('formats', []) if f.get('vcodec') == 'none'
                and f.get('acodec') not in ('none', None) and f.get('protocol') == 'https'
@@ -38,6 +47,38 @@ def audio_format(video, quality, cache_window):
     if quality == 'normal':
         return min(formats, key=lambda f: abs(f['abr']-96))
     return max(formats, key=lambda f: f['abr'])
+
+
+def cached_audio_format(key):
+    with _audio_formats_lock:
+        entry = _audio_formats.pop(key, None)
+        if entry and entry[0] > time.monotonic():
+            _audio_formats[key] = entry
+            return entry[1], True
+    extracted = audio_format(*key)
+    with _audio_formats_lock:
+        if key in _audio_formats:
+            return _audio_formats[key][1], True
+        _audio_formats[key] = (time.monotonic() + 240, extracted)
+        if len(_audio_formats) > 150:
+            _audio_formats.popitem(last=False)
+    return extracted, False
+
+
+def reject_audio_format(key, rejected):
+    with _audio_formats_lock:
+        entry = _audio_formats.get(key)
+        if entry and entry[1] is rejected:
+            del _audio_formats[key]
+
+
+def audio_diagnostic(query, started, stage, status, ranged, **fields):
+    ids = query.get('attempt', [])
+    if len(ids) == 1 and _attempt_id.fullmatch(ids[0]):
+        print(json.dumps({'audioAttempt': ids[0], 'stage': stage, 'status': status,
+                          'rangeRequested': ranged, 'elapsedMs': round((time.monotonic() - started) * 1000),
+                          **fields}), flush=True)
+
 
 class InvalidParameter(ValueError):
     pass
@@ -77,6 +118,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(code)
         self.send_header('Content-Type',mime)
         self.send_header('Content-Length',str(len(body)))
+        if code >= 400:
+            self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         self.wfile.write(body)
     def end_headers(self):
@@ -144,21 +187,7 @@ class Handler(SimpleHTTPRequestHandler):
                 quality=query.get('quality',['normal'])[0]
                 if quality not in ('low','normal','high'):
                     return self.send_data(400,{'error':'Unknown quality'})
-                fmt=audio_format(match[1],quality,int(time.time()//240))
-                headers=dict(fmt.get('http_headers') or {})
-                if self.headers.get('Range'):
-                    headers['Range']=self.headers['Range']
-                with network_usage.stream('audio', fmt['url'], headers=headers, timeout=20) as r:
-                    if r.status_code not in (200,206,416):
-                        return self.send_data(502,{'error':'Audio unavailable'})
-                    self.send_response(r.status_code)
-                    self.send_header('Content-Type','audio/mp4' if fmt['ext']=='m4a' else 'audio/webm')
-                    self.send_header('Cache-Control','private, max-age=1800')
-                    for key in ('Content-Length','Content-Range','Accept-Ranges'):
-                        if key in r.headers: self.send_header(key,r.headers[key])
-                    self.end_headers()
-                    for chunk in r.iter_content(65536): self.wfile.write(chunk)
-                return
+                return self.serve_youtube_audio(match[1], quality, query)
             if path.path=='/api/audio-file':
                 link=query.get('url',[''])[0]
                 track_id = query.get('id',[''])[0]
@@ -167,19 +196,13 @@ class Handler(SimpleHTTPRequestHandler):
                 if link not in [row['url'] for row in albumaty_provider.audio_sources(track_id, include_backup=urlsplit(link).hostname=='cdn1.esm3.com')]:
                     return self.send_data(404,{'error':'Audio source changed'})
                 headers={'Range': self.headers['Range']} if self.headers.get('Range') else {}
+                started = time.monotonic()
                 with network_usage.stream('audio', link, headers=headers, allow_redirects=False, timeout=20) as r:
-                    if r.status_code not in (200,206):
+                    audio_diagnostic(query, started, 'upstream', r.status_code, bool(headers),
+                                     contentRange='Content-Range' in r.headers)
+                    if r.status_code not in (200,206,416):
                         return self.send_data(502,{'error':'Audio unavailable'})
-                    size=r.headers.get('Content-Length','')
-                    self.send_response(r.status_code)
-                    for key in ('Content-Range','Accept-Ranges'):
-                        if key in r.headers: self.send_header(key,r.headers[key])
-                    self.send_header('Cache-Control','private, max-age=1800')
-                    self.send_header('Content-Type','audio/mpeg')
-                    if size.isdigit(): self.send_header('Content-Length',size)
-                    self.end_headers()
-                    for chunk in r.iter_content(65536): self.wfile.write(chunk)
-                return
+                    return self.send_audio(r, 'audio/mpeg', query, started, bool(headers))
             all_songs=re.fullmatch(r'/api/global/songs/([\w-]{5,100})',path.path)
             if all_songs:
                 offset = parameter(query, 'offset', 5, '0')
@@ -264,6 +287,60 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:
             print(type(e).__name__,flush=True)
             self.send_data(503,{'error':'Catalog temporarily unavailable'})
+
+    def serve_youtube_audio(self, video, quality, query):
+        started = time.monotonic()
+        range_header = self.headers.get('Range')
+        ranged = bool(range_header)
+        key = (video, quality)
+        for retry in (False, True):
+            try:
+                fmt, cached = cached_audio_format(key)
+                audio_diagnostic(query, started, 'format', None, ranged, cached=cached, retry=retry)
+                headers = dict(fmt.get('http_headers') or {})
+                if ranged:
+                    headers['Range'] = range_header
+                with network_usage.stream('audio', fmt['url'], headers=headers, timeout=20) as response:
+                    status = response.status_code
+                    audio_diagnostic(query, started, 'upstream', status, ranged,
+                                     retry=retry, contentRange='Content-Range' in response.headers)
+                    if status in (403, 410):
+                        reject_audio_format(key, fmt)
+                        if cached and not retry:
+                            continue
+                    if status in (200, 206, 416):
+                        mime = 'audio/mp4' if fmt['ext'] == 'm4a' else 'audio/webm'
+                        return self.send_audio(response, mime, query, started, ranged)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+            except Exception:
+                audio_diagnostic(query, started, 'audio-failed', None, ranged, retry=retry)
+            return self.send_data(502, {'error': 'Audio unavailable'})
+
+    def send_audio(self, response, mime, query, started, ranged):
+        status = response.status_code
+        self.send_response(status)
+        self.send_header('Cache-Control', 'no-store' if status == 416 else 'private, max-age=1800')
+        for key in ('Content-Range', 'Accept-Ranges'):
+            if key in response.headers:
+                self.send_header(key, response.headers[key])
+        if status != 416:
+            self.send_header('Content-Type', mime)
+            size = response.headers.get('Content-Length', '')
+            if size.isdigit():
+                self.send_header('Content-Length', size)
+        else:
+            self.send_header('Content-Length', '0')
+        self.end_headers()
+        if status != 416:
+            try:
+                for chunk in response.iter_content(65536):
+                    self.wfile.write(chunk)
+            except RequestException:
+                # Headers are committed. End the incomplete stream at this point.
+                self.close_connection = True
+                audio_diagnostic(query, started, 'body-failed', status, ranged)
+
 if __name__=='__main__':
     ThreadingHTTPServer(('127.0.0.1',41735),Handler).serve_forever()
 

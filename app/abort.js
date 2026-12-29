@@ -1,9 +1,13 @@
 export function withTimeout(signal, milliseconds) {
-  const timeout = AbortSignal.timeout(milliseconds);
-  if (AbortSignal.any) return AbortSignal.any([signal, timeout]);
-  if (signal.aborted) return signal;
+  return combineSignals(signal, AbortSignal.timeout(milliseconds));
+}
+
+export function combineSignals(...signals) {
+  if (AbortSignal.any) return AbortSignal.any(signals);
+  const aborted = signals.find(signal => signal.aborted);
+  if (aborted) return aborted;
   const combined = new AbortController();
-  for (const source of [signal, timeout]) {
+  for (const source of signals) {
     source.addEventListener('abort', () => combined.abort(source.reason), {
       once: true, signal: combined.signal
     });

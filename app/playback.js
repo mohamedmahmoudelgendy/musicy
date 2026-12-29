@@ -1,10 +1,11 @@
-import { waitForAbortable, withTimeout } from './abort.js';
+import { combineSignals, waitForAbortable, withTimeout } from './abort.js';
 import { isCatalogTrack } from './catalog.js';
 import { isChartReference } from './chart-actions.js';
 import { nativePlaybackCheckpoint, releaseNativePlayback } from './local-playback.js';
+import { playbackDiagnostics } from './playback-diagnostics.js';
 import { ensureQueueUids, insertPlayNextOrder, makeQueueEntry, moveShuffleOccurrence,
   randomizedOrder, reconcileShuffleOrder, restoreUpcomingOrder, sameTrackList, trimQueueHistory } from './playback-queue.js';
-import { chooseRecordingAudio, nextRecordingSources } from './recording-audio.js';
+import { chooseRecordingAudio, recoverRecordingSource } from './recording-audio.js';
 import { privateHistoryEnabled, privateHistoryRevision } from './storage.js';
 
 export class Playback {
@@ -283,6 +284,8 @@ export class Playback {
     this.#state.currentIndex = trimQueueHistory(this.#state.queue, index, this.#state.repeatMode);
     const attempt = {
       item, uid: item.uid, controller: new AbortController(), failed,
+      chart: Boolean(item.chartOrigin || isChartReference(item)),
+      diagnostics: playbackDiagnostics(),
       privateAtStart: privateHistoryEnabled(), historyRevision: privateHistoryRevision()
     };
     this.#attempt = attempt;
@@ -302,30 +305,40 @@ export class Playback {
   }
 
   async #runAttempt(attempt, restoreTime, previousDetails, resume = false) {
-    const { item, controller } = attempt;
-    const fallback = attempt.run?.fallback;
+    const { item, controller, diagnostics } = attempt;
+    const selected = attempt.run?.selected;
     attempt.run?.controller.abort();
     const run = resume
-      ? { source: this.#audio.src, fallback }
-      : {};
+      ? { source: this.#audio.src, selected }
+      : { restoreTime };
     run.controller = new AbortController();
     attempt.run = run;
-    const signal = item.chartOrigin || isChartReference(item)
-      ? this.#timeoutSignal(run.controller.signal, 35000) : run.controller.signal;
+    if (attempt.chart && (!attempt.deadline || resume)) {
+      attempt.deadline = this.#timeoutSignal(controller.signal, 35000);
+    }
+    const signal = attempt.deadline
+      ? combineSignals(run.controller.signal, attempt.deadline) : run.controller.signal;
     try {
       if (!previousDetails && !resume) await waitForAbortable(releaseNativePlayback(), signal);
       const details = previousDetails || (resume ? attempt.details
-        : await waitForAbortable(this.#loadTrack(item, controller.signal), signal));
+        : await waitForAbortable(this.#loadTrack(item, controller.signal, { playback: true, diagnostics }), signal));
       attempt.details = details;
       if (!resume) {
-        const source = details.sources && await chooseRecordingAudio(this.#audio, details, signal);
+        const source = details.sources && await chooseRecordingAudio(this.#audio, details, signal, {
+          timeoutSignal: this.#timeoutSignal, metadataTimeout: attempt.chart ? 8000 : undefined, diagnostics
+        });
         if (!this.#currentRun(attempt, run)) {
           if (source?.objectUrl) URL.revokeObjectURL(source.objectUrl);
           return;
         }
-        run.fallback = nextRecordingSources(details, source);
+        run.selected = source;
         this.#objectUrl = source?.objectUrl || (details.blob && URL.createObjectURL(details.blob));
-        if (!source) this.#audio.src = this.#objectUrl || details.url;
+        if (!source) {
+          diagnostics?.record('source', { kind: details.temporary ? 'temporary' : details.blob ? 'local' : 'direct' });
+          if (diagnostics) this.#audio.addEventListener('loadedmetadata', () => diagnostics.record('metadata'),
+            { once: true, signal: run.controller.signal });
+          this.#audio.src = this.#objectUrl || diagnostics?.sourceUrl(details.url || '') || details.url;
+        }
         run.source = this.#audio.src;
         this.#audio.volume = this.#state.volume;
         this.#audio.muted = this.#state.muted;
@@ -347,8 +360,12 @@ export class Playback {
         if (details.local || source) this.#view.showPlaybackSource('Audio · ' +
           (details.local ? [details.sourceLabel, 'On device'].filter(Boolean).join(' · ') : source.label));
       }
-      await waitForAbortable(this.#audio.play(), signal);
+      const startSignal = attempt.chart && (run.selected || details.recoverTemporary)
+        ? this.#timeoutSignal(signal, 8000) : signal;
+      await waitForAbortable(this.#audio.play(), startSignal);
       if (!this.#currentRun(attempt, run)) return;
+      run.started = true;
+      diagnostics?.record('playing');
       this.#status = 'playing';
       attempt.failed.clear();
       if (!attempt.logged && !attempt.privateAtStart && attempt.historyRevision === privateHistoryRevision()
@@ -367,18 +384,25 @@ export class Playback {
     run.closed = true;
     run.controller.abort();
     const name = error?.name;
-    if (name === 'NotAllowedError' || name === 'AbortError' || error?.code === 1) {
+    const denied = name === 'NotAllowedError' && Boolean(run.source);
+    attempt.diagnostics?.record('failed', { code: this.#audio.error?.code || 0,
+      phase: run.source ? 'playback' : 'selection', denied, timedOut: name === 'TimeoutError' });
+    if (denied || name === 'AbortError' || error?.code === 1) {
       this.#status = 'paused';
-      if (name === 'NotAllowedError') this.#view.showPlaybackSource(error.message);
+      if (denied) this.#view.showPlaybackSource(error.message);
     } else {
-      if (run.fallback && name !== 'TimeoutError') {
-        const time = this.#audio.currentTime || 0;
+      if (run.started) attempt.deadline = undefined;
+      const fallback = !attempt.deadline?.aborted && run.source
+        && recoverRecordingSource(attempt.details, run.selected);
+      if (fallback) {
+        const time = this.#audio.currentTime || run.restoreTime || 0;
+        attempt.diagnostics?.record('retry');
         this.#status = 'loading';
         this.#resetAudioSource();
         this.#view.showTrackLoading();
         this.#view.updateTransportAvailability(this);
         this.notifyPlaybackState();
-        void this.#runAttempt(attempt, time, run.fallback);
+        void this.#runAttempt(attempt, time, fallback);
         return;
       }
       if (attempt.item.chartOrigin || isChartReference(attempt.item)) globalThis.document?.dispatchEvent(
@@ -545,6 +569,7 @@ export class Playback {
     this.#status = 'idle';
     this.#pendingRestore = 0;
     this.#resetAudioSource();
+    void releaseNativePlayback().catch(() => {});
     this.#view.updateDeckUI(null);
     this.#view.updatePlayPauseUI(false);
     this.#queueChanged();

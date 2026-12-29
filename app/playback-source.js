@@ -1,7 +1,8 @@
 import { isChartReference, loadChartLocalReference } from './chart-actions.js';
 
 export async function selectPlaybackSource(track, signal,
-  { mode, readLibrary, readFile, readCatalog, getLoadedCatalog, candidates }) {
+  { mode, readLibrary, readFile, readCatalog, getLoadedCatalog, candidates,
+    online = () => mode !== 'offline' }, { playback = false } = {}) {
   signal.throwIfAborted();
   const offline = mode === 'offline';
   if (track.sourceType === 'chart-local') {
@@ -22,13 +23,17 @@ export async function selectPlaybackSource(track, signal,
   }
   signal.throwIfAborted();
   const indexed = catalog?.recording(track.id);
+  const remote = () => ({ sources: candidates(track, indexed, catalog?.artist(track.artistId), signal) });
   const ids = new Set([track.recordingId, indexed?.recordingId, 'recording:' + track.id].filter(Boolean));
   for (const id of ids) {
     const stored = await readFile(id).catch(() => null);
     signal.throwIfAborted();
-    if (stored?.blob && (!localOnly || !stored.temporary)) return stored;
+    if (stored?.temporary && (localOnly || !stored.blob?.size)) continue;
+    if (stored?.blob) return stored.temporary && playback
+      ? { ...stored, recoverTemporary: () => online() ? remote() : undefined }
+      : stored;
   }
   if (localOnly) throw new Error(offline ? 'Offline-only mode: attach or import a local audio file first.'
     : 'This local audio copy is unavailable.');
-  return { sources: candidates(track, indexed, catalog?.artist(track.artistId), signal) };
+  return remote();
 }

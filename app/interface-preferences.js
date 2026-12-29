@@ -201,7 +201,7 @@ Object.assign(arabic, {
   'Move up in queue': 'حرّك لأعلى في قائمة الانتظار',
   'Move down in queue': 'حرّك لأسفل في قائمة الانتظار',
   'Remove {track} from queue': 'أزل {track} من قائمة الانتظار',
-  'Clear the playback queue? Likes and playlists will not change.': 'هل تريد مسح قائمة الانتظار؟ ستظل المفضلة وقوائم التشغيل محفوظة.',
+  'Queue cleared.': 'تم مسح قائمة الانتظار.',
   Title: 'العنوان',
   'Choose artwork': 'اختر صورة الغلاف',
   'Remove current artwork': 'أزل صورة الغلاف الحالية',

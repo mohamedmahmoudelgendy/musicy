@@ -57,8 +57,8 @@ export function listeningCacheItems() {
   }));
 }
 
-export function removeListeningCache(url) {
-  discard(url);
+export function removeListeningCache(url, blob) {
+  if (!blob || entries.get(url)?.blob === blob) discard(url);
 }
 
 if (typeof window !== 'undefined') window.setInterval(expire, 60_000);

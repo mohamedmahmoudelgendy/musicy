@@ -99,3 +99,29 @@ test('chart source selection keeps offline I/O local and rejects ambiguous legac
   await selectPlaybackSource(legacy, signal, { ...dependencies, mode: 'normal' });
   assert.deepEqual(calls.splice(0), ['library', legacy.id]);
 });
+
+test('temporary audio recovery bypasses that copy only when online', async () => {
+  const track = { id: 'yt-Fixture0001', sourceType: 'ytmusic' };
+  let stored = { blob: new Blob([]), temporary: true };
+  let online = true;
+  let lookups = 0;
+  const dependencies = {
+    mode: 'normal', readCatalog: async () => null, readFile: async () => stored,
+    online: () => online, candidates: () => { lookups++; return []; }
+  };
+  const resolve = () => selectPlaybackSource(track, new AbortController().signal, dependencies, { playback: true });
+  assert.deepEqual((await resolve()).sources, []);
+  assert.equal(lookups, 1);
+  stored.blob = new Blob(['truncated fixture']);
+  const temporary = await resolve();
+  assert.equal(temporary.blob, stored.blob);
+  online = false;
+  assert.equal(temporary.recoverTemporary(), undefined);
+  assert.equal(lookups, 1);
+  online = true;
+  assert.deepEqual(temporary.recoverTemporary().sources, []);
+  assert.equal(lookups, 2);
+  stored = { blob: new Blob(['saved fixture']), local: true };
+  assert.equal(await resolve(), stored);
+  assert.equal(lookups, 2);
+});

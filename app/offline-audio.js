@@ -60,14 +60,16 @@ export async function saveOfflineAudio(track, file) {
     local: true, blob: new Blob([bytes], { type: file.type }) });
 }
 
-export async function resolveRecording(track, signal) {
+export async function resolveRecording(track, signal, options) {
   return selectPlaybackSource(track, signal, {
     mode: networkMode(), readLibrary: () => catalogStore.deviceLibrary(),
-    readFile: id => catalogStore.file(id), readCatalog: loadLocalCatalog, getLoadedCatalog: getLoadedLocalCatalog, candidates
-  });
+    readFile: id => catalogStore.file(id), readCatalog: loadLocalCatalog, getLoadedCatalog: getLoadedLocalCatalog,
+    candidates: (track, indexed, artist, signal) => candidates(track, indexed, artist, signal, options?.diagnostics),
+    online: () => networkMode() !== 'offline'
+  }, options);
 }
 
-async function* candidates(track, indexed, artist, signal) {
+async function* candidates(track, indexed, artist, signal, diagnostics) {
   const seen = new Set();
   const quality = localStorage.getItem('alpha-quality') || 'normal';
   const youtube = id => ({url:'/api/youtube-audio/'+id+'?quality='+quality,label:'YouTube Music'});
@@ -86,9 +88,14 @@ async function* candidates(track, indexed, artist, signal) {
   async function json(path) {
     try {
       const r = await fetch(path,{signal:withTimeout(signal, 8000)});
-      if (!r.ok) { console.warn('Recording lookup failed',path.split('?')[0],r.status); return null; }
+      diagnostics?.record('lookup', { status: r.status });
+      if (!r.ok) return null;
       return await r.json();
-    } catch { signal.throwIfAborted(); return null; }
+    } catch (error) {
+      signal.throwIfAborted();
+      diagnostics?.record('lookup-failed', { timedOut: error?.name === 'TimeoutError' });
+      return null;
+    }
   }
   const query = new URLSearchParams({q:track.artist+' '+track.title});
   const found = await json('/api/global/search?'+query);
