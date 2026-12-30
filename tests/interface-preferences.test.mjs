@@ -38,7 +38,7 @@ selectors['#musicyTheme'].value = 'system';
 selectors['#musicyTheme'].onchange();
 assert.equal(saved.get('musicy-theme'), 'system');
 assert.equal(root.dataset.theme, 'light');
-assert.equal(meta.content, '#eaf2fc');
+assert.equal(meta.content, '#D5C7CB');
 media.matches = true;
 media.dispatchEvent(new Event('change'));
 assert.equal(root.dataset.theme, 'dark');

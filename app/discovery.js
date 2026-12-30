@@ -19,6 +19,7 @@ import { toggleCollectionPlayback } from './playback-queue.js';
 export async function discover(player, state, buildTrackRow, search, setView, { trackContextMenu, toggleLike, openPlaylistPicker } = {}) {
   const catalog = await loadLocalCatalog().catch(() => null);
   const host = document.querySelector('#alphaMixes');
+  const chartHost = document.querySelector('#alphaCharts');
   const seed = await fetch('./global-seed.json').then(r => r.json()).catch(() => []);
   const english = Array.isArray(seed) ? seed : [];
   const cards = el('div', 'alpha-mixes');
@@ -65,6 +66,10 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     setArtworkImage(image, candidate, './sonora-hero.webp');
     image.alt = '';
     button.append(image, el('strong', '', t(name)), el('small', '', t('{count} tracks', { count: tracks.length })));
+    const cta = el('span', 'alpha-mix-cta', t('Open mix'));
+    cta.dataset.message = 'Open mix';
+    cta.setAttribute('aria-hidden', 'true');
+    button.append(cta);
     button.onclick = () => {
       if (typeof setView !== 'function') return;
       rememberHomePosition();
@@ -102,6 +107,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     const choices = [['Your artist mix', frequent], ['Based on recent listens', related]]
       .filter(([, tracks]) => tracks.length > 1);
     heading.hidden = !choices.length;
+    host.hidden = !choices.length;
     cards.replaceChildren(...choices.map(([title, tracks]) => card(title, tracks)));
   }
 
@@ -438,7 +444,8 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     await Promise.all(pending);
   }
 
-  host.replaceChildren(heading, cards, chartHeading, charts);
+  host.replaceChildren(heading, cards);
+  chartHost.replaceChildren(chartHeading, charts);
   renderPersonal();
   renderCharts();
   renderReleases();

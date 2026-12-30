@@ -6,8 +6,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#111d37",
-  "theme_color": "#111d37",
+  "background_color": "#160F14",
+  "theme_color": "#160F14",
   "categories": ["music", "entertainment"],
   "icons": [
     {

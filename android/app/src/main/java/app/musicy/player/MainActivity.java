@@ -262,7 +262,7 @@ public final class MainActivity extends Activity {
 
     private void openWeb() {
         web = new WebView(this);
-        web.setBackgroundColor(0xff111d37);
+        web.setBackgroundColor(0xff160f14);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setUserAgentString(web.getSettings().getUserAgentString() + " MusicyAndroid");

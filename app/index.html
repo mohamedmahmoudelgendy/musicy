@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#111d37" />
+  <meta name="theme-color" content="#160F14" />
   <meta name="description" content="Search and play music with Musicy, save playlists, and manage your queue." />
   <title>Musicy | Web 17</title>
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -22,13 +22,14 @@
   <link rel="stylesheet" href="./mobile-styles.css" />
   <link rel="stylesheet" href="./mobile-player-styles.css" />
   <link rel="stylesheet" href="./context-menu-styles.css" />
-<link rel="stylesheet" href="./alpha.css" /></head>
+<link rel="stylesheet" href="./alpha.css" />
+<link rel="stylesheet" href="./inferno.css" /></head>
 <body>
   <div class="app-shell" data-view="home">
     <a class="skip-link" href="#mainStage" data-message="Skip to content">Skip to content</a>
     <header class="app-header">
       <button type="button" class="app-brand" id="brandHomeBtn" aria-label="Musicy Home" data-label="Musicy Home">
-        <img class="musicy-mark" src="./icons/icon.svg" width="38" height="38" alt="" />
+        <img class="musicy-mark" src="./icons/musicy-mark.svg" width="32" height="32" alt="" />
         <span class="alpha-wordmark">Musicy</span>
       </button>
       <form id="searchForm" class="search-form global-search" role="search" autocomplete="off">
@@ -84,18 +85,20 @@
 
         <!-- HOME VIEW -->
         <section class="view-panel active" id="viewHome" data-view-panel="home">
-          <section class="mobile-home-shortcuts" aria-labelledby="mobileShortcutsHeading">
-            <div class="home-intro">
+          <div class="home-intro">
               <div>
-                <h1 id="mobileShortcutsHeading" data-message="Find your sound">Find your sound</h1>
+                <h1 id="mobileShortcutsHeading" data-message="Good evening">Good evening</h1>
+                <p class="home-kicker" data-message="Find your sound">Find your sound</p>
                 <button type="button" id="heroGoSearchBtn" class="btn btn-primary"><span data-icon="search"></span> <span data-message="Find music">Find music</span></button>
               </div>
               <div class="home-record" aria-hidden="true"></div>
             </div>
-            <h2 class="mobile-shortcuts-title" data-message="Jump back in">Jump back in</h2>
+          <section id="alphaMixes" class="section-block" hidden></section>
+          <section class="mobile-home-shortcuts" aria-labelledby="mobileJumpHeading">
+            <h2 id="mobileJumpHeading" class="mobile-shortcuts-title" data-message="Jump back in">Jump back in</h2>
             <div id="mobileHomeTiles" class="mobile-home-tiles"></div>
           </section>
-          <section id="alphaMixes" class="section-block"></section>
+          <section id="alphaCharts" class="section-block"></section>
           <section id="mobileNewReleases" class="mobile-new-releases" hidden></section>
           <div class="section-block" id="recentSection" hidden>
             <div class="section-head">

@@ -1,16 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <linearGradient id="tile" x2="1" y2="1" gradientUnits="objectBoundingBox">
-      <stop stop-color="#304b8e"/>
-      <stop offset="1" stop-color="#111d37"/>
-    </linearGradient>
-    <linearGradient id="wave" x2="1" y2="1" gradientUnits="objectBoundingBox">
-      <stop stop-color="#f0efe0"/>
-      <stop offset="1" stop-color="#83d7ea"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="116" fill="url(#tile)"/>
-  <path d="M119 310v-60a28 28 0 0 1 51-16l50 73a20 20 0 0 0 33 0l58-84a28 28 0 0 1 51 16v71"
-        fill="none" stroke="url(#wave)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="367" cy="168" r="18" fill="#83d7ea"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="133" fill="#160F14"/><g transform="translate(79.75 66.5) scale(4.97)"><path d="M7 43 L17 43 L25 22 L35 49 L43 29 L51 39 L64 20 M51 39 L51 56" fill="none" stroke="#FF5364" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/></g></svg>

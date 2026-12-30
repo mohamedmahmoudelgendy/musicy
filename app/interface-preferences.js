@@ -147,6 +147,7 @@ const arabic = {
   'Last 30 days': 'آخر ٣٠ يومًا'
 };
 
+Object.assign(arabic, {"Good morning":"صباح الخير","Good afternoon":"مساء الخير","Good evening":"مساء الخير","Open mix":"افتح المزيج"});
 Object.assign(arabic, {
   'Charts & trending': 'القوائم والأغاني الرائجة',
   'Made for you': 'مختارات لك',
@@ -417,10 +418,13 @@ export function bindInterfacePreferences(settings) {
     root.dataset.theme = current;
     root.classList.toggle('wa-dark', current === 'dark');
     root.classList.toggle('wa-light', current === 'light');
-    document.querySelector('meta[name="theme-color"]').content = current === 'dark' ? '#111d37' : '#eaf2fc';
+    document.querySelector('meta[name="theme-color"]').content = current === 'dark' ? '#160F14' : '#D5C7CB';
   }
 
   function applyLanguage() {
+    const greeting = document.getElementById?.("mobileShortcutsHeading");
+    const hour = new Date().getHours();
+    if (greeting) setInterfaceMessage(greeting, hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
     root.lang = language;
     root.dir = language === 'ar' ? 'rtl' : 'ltr';
     for (const node of document.querySelectorAll('[data-message], [data-label], [data-placeholder], [data-tooltip]')) {
