@@ -9,7 +9,7 @@ import { importFile } from './device.js';
 import { makeId } from './ids.js';
 import { translate } from './interface-preferences.js';
 import { renderMobileHome } from './mobile-home.js';
-import { bindMobilePlayer } from './mobile-player.js';
+import { bindMobilePlayer, mobilePlayerQuery } from './mobile-player.js';
 import { prepareRecordingCandidate, resolveRecording, resolveTransitionStream } from './offline-audio.js';
 import { installNetworkPolicy, networkMode } from './network-policy.js';
 import { createLibraryView } from './library-view.js';
@@ -69,7 +69,7 @@ const player = new Playback({
   audio: els.audioEl,
   view: playerView,
   persist,
-  onQueueChanged: () => renderQueues(player, trackContextMenu),
+  onQueueChanged: () => renderQueues(player, trackContextMenu, trackViews),
   onPlayed: addToRecent,
   beforeTrackEnd: () => sleepTimer.poll(true),
   sleepSetting: () => sleepTimer.getSetting(),
@@ -85,7 +85,7 @@ const trackViews = createTrackViews({ player, toggleLike, openPlaylistPicker, tr
 const library = createLibraryView({ player, buildTrackRow: trackViews.buildTrackRow, setView, onCollectionsChanged: saveCollections,
   getCatalog: () => search.catalog(), openCollection: (kind, item) => search.openFromLibrary(kind, item)
 });
-const mobileLayout = matchMedia('(max-width: 819px)');
+const mobileLayout = matchMedia(mobilePlayerQuery);
 const searchFormHome = document.createComment('Desktop search form');
 els.searchForm.before(searchFormHome);
 function placeSearchForm() {
@@ -98,6 +98,8 @@ mobileLayout.addEventListener('change', placeSearchForm);
 const searchHistory = createSearchHistory();
 const search = createSearchView({ buildTrackRow: trackViews.buildTrackRow, player, setView, saveAlbum, searchHistory });
 document.addEventListener('alpha-artist', event => {
+  const playerDialog = document.getElementById('mobilePlayerDialog');
+  if (playerDialog.open) playerDialog.close('artist');
   const artist = trackArtist(event.detail,search.catalog());
   if (artist) search.openArtist(artist);
   else if (event.detail.artist && event.detail.artist !== 'Unknown artist') {
@@ -115,13 +117,18 @@ function openPlaylistPicker(track) {
 }
 
 bindQueueControls(player);
-document.addEventListener('musicy-language', () => renderQueues(player, trackContextMenu));
+document.addEventListener('musicy-language', () => {
+  renderQueues(player, trackContextMenu, trackViews);
+  renderHomeShortcuts();
+});
 bindSmartOffline(() => state.queue[state.currentIndex]);
 bindPlayerControls(player, { toggleLike, openPlaylistPicker });
 bindMobilePlayer({ openQueue: () => {
   setView('queue');
   els.mainStage.focus({ preventScroll: true });
 } });
+
+const mobileParentTab = { chart: 'home', mix: 'home', liked: 'library', playlist: 'library' };
 
 function setView(viewName, playlistId = null) {
   const updateSidebar = state.activeView === 'playlist' || viewName === 'playlist';
@@ -135,7 +142,8 @@ function setView(viewName, playlistId = null) {
     p.classList.toggle('active', p.dataset.viewPanel === viewName);
   });
   [...els.navItems, ...els.mobileNavBtns].forEach((button) => {
-    const active = button.dataset.nav === viewName;
+    const currentTab = button.classList.contains('mobile-nav-btn') ? mobileParentTab[viewName] || viewName : viewName;
+    const active = button.dataset.nav === currentTab;
     button.classList.toggle('active', active);
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -146,7 +154,7 @@ function setView(viewName, playlistId = null) {
   if (viewName === 'liked') library.renderLikedView();
   if (viewName === 'library') library.renderLibraryView();
   if (viewName === 'home') document.dispatchEvent(new Event('musicy-home'));
-  if (viewName === 'search' && matchMedia('(min-width: 820px)').matches) {
+  if (viewName === 'search' && !mobileLayout.matches) {
     setTimeout(() => els.searchInput.focus(), 50);
   }
 }
@@ -176,6 +184,7 @@ function saveCollections(changes, undo = false) {
   if (!persist(undefined, changes)) return false;
   renderAllCollections();
   playerView.updateDeckLikeButton();
+  trackViews.refreshLikes();
   if (undo && changes?.playlists) {
     const applied = state.playlists;
     undoPlaylistToast?.remove();
@@ -215,11 +224,12 @@ document.addEventListener('musicy-library-imported', event => {
   }
   renderAllCollections();
   playerView.updateDeckLikeButton();
+  trackViews.refreshLikes();
 });
 document.addEventListener('musicy-network-policy', () => {
   if (networkMode() === 'offline') player.stopOnlinePlayback();
   renderAllCollections();
-  renderQueues(player, trackContextMenu);
+  renderQueues(player, trackContextMenu, trackViews);
   player.refreshSelectionView();
   refreshArtworkImages();
 });
@@ -267,7 +277,11 @@ els.mobileNavBtns.forEach(button => button.addEventListener('click', () => {
 }));
 els.brandHomeBtn.addEventListener('click', () => setView('home'));
 
-els.heroGoSearchBtn.addEventListener('click', () => setView('search'));
+els.heroGoSearchBtn.addEventListener('click', () => {
+  if (els.searchHeader.classList.contains('is-collection')) search.browse();
+  setView('search');
+  els.searchInput.focus({ preventScroll: true });
+});
 
 let deferredInstallPrompt = null;
 
@@ -331,7 +345,7 @@ async function init() {
   updateVolumeUI();
 
   renderAllCollections();
-  renderQueues(player, trackContextMenu);
+  renderQueues(player, trackContextMenu, trackViews);
   // Local listening uses the browser guest library.
 
   if ('serviceWorker' in navigator) {
@@ -404,6 +418,7 @@ document.addEventListener('musicy-device-library-changed', event => {
   player.refreshDeviceLibrary(selected);
   renderAllCollections();
   playerView.updateDeckLikeButton();
+  trackViews.refreshLikes();
   showDevice().catch(() => { notice.textContent = 'Could not refresh the On Device list.'; });
 });
 const importInput = document.querySelector('#alphaImport');

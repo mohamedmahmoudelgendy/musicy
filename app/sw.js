@@ -52,7 +52,7 @@ const APP_SHELL = [
   './windows-transport.js',
   './playlist-dialogs.js',
   './queue-styles.css',
-  './queue-view.js',
+  './queue-view.js', './queue-reorder.js',
   './search-styles.css',
   './search-view.js',
   './shell-styles.css',

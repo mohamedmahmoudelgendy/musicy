@@ -44,7 +44,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
   };
   mixPage.querySelector('#mixBack').onclick = () => {
     if (typeof setView !== 'function') return;
-    returnHome(Array.from(cards.children).find(button => button.dataset.mixName === openedMix?.name) || cards.firstElementChild);
+    returnHome(Array.from(cards.children).find(button => button.dataset.mixKind === openedMix?.kind) || cards.firstElementChild);
   };
   const charts = el('div', 'alpha-chart-lists');
   const chartHeading = el('h2', '', t('Charts & trending'));
@@ -56,24 +56,27 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
       .map(track => [track.recordingId || track.id, track])).values()];
   }
 
-  function card(name, tracks, artworkUrl) {
+  function card(kind, name, tracks) {
     const button = el('button', 'alpha-mix');
     button.type = 'button';
-    button.dataset.mixName = name;
+    button.dataset.mixKind = kind;
     const image = el('img');
-    const candidate = artworkUrl || tracks.find(track => track.artworkUrl)?.artworkUrl || './sonora-hero.webp';
+    const candidate = tracks.find(track => track.artworkUrl)?.artworkUrl || './sonora-hero.webp';
     image.loading = 'lazy';
     setArtworkImage(image, candidate, './sonora-hero.webp');
     image.alt = '';
     button.append(image, el('strong', '', t(name)), el('small', '', t('{count} tracks', { count: tracks.length })));
-    const cta = el('span', 'alpha-mix-cta', t('Open mix'));
-    cta.dataset.message = 'Open mix';
-    cta.setAttribute('aria-hidden', 'true');
-    button.append(cta);
+    if (kind === 'artist') {
+      const cta = el('span', 'alpha-mix-cta', t('Open mix'));
+      cta.setAttribute('aria-hidden', 'true');
+      button.append(cta);
+    } else {
+      button.append(el('span', 'alpha-mix-tail', icon('more')));
+    }
     button.onclick = () => {
       if (typeof setView !== 'function') return;
       rememberHomePosition();
-      openedMix = { name, tracks: [...tracks] };
+      openedMix = { kind, name, tracks: [...tracks] };
       mixTitle.textContent = t(name);
       mixStatus.textContent = t('{count} tracks', { count: tracks.length });
       mixPlay.disabled = !tracks.length;
@@ -104,11 +107,11 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
         return track.playable !== false && artist && activeArtists.some(entry => sameCollection('artist', entry, artist));
       });
     const related = recent.length ? mix([recent, ...artists.slice(0, 3).map(artistTracks)]) : [];
-    const choices = [['Your artist mix', frequent], ['Based on recent listens', related]]
-      .filter(([, tracks]) => tracks.length > 1);
+    const choices = [['artist', 'Your artist mix', frequent], ['recent', 'Based on recent listens', related]]
+      .filter(([, , tracks]) => tracks.length > 1);
     heading.hidden = !choices.length;
     host.hidden = !choices.length;
-    cards.replaceChildren(...choices.map(([title, tracks]) => card(title, tracks)));
+    cards.replaceChildren(...choices.map(([kind, title, tracks]) => card(kind, title, tracks)));
   }
 
   const refreshInterval = 15 * 60 * 1000;

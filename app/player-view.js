@@ -139,7 +139,7 @@ export function updateTransportAvailability(player) {
     details.append(title, artist);
     preview.append(collectionThumbnail(next.artworkUrl), details, el('span', 'mobile-row-tail', '›'));
   } else {
-    preview.append(el('small', '', 'Queue is empty'));
+    preview.append(el('small', '', t('Queue is empty')));
   }
 }
 

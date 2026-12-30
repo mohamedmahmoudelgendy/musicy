@@ -65,6 +65,7 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
   function attach(element, getTrack, options = {}) {
     element.dataset.trackMenu = '';
     triggers.set(element, { getTrack, ...options });
+    if (options.openOnClick) bindMenuButton(element);
   }
 
   function close(restoreFocus = false) {
@@ -135,14 +136,16 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
     close();
     const surface = clicked.closest('dialog[open]') || document.body;
     if (menu.parentElement !== surface) surface.append(menu);
-    activeTrigger = target.matches('.track-more-btn') ? target : target.querySelector('.track-more-btn');
+    activeTrigger = target.matches('[aria-haspopup="menu"]') ? target : target.querySelector('.track-more-btn');
     returnFocus = activeTrigger || clicked.closest('button:not(:disabled)') || target.querySelector('button:not(:disabled)');
-    menu.setAttribute('aria-label', `${translate('More actions')}: ${custom ? entry.getTitle() : track.title}`);
-    if (custom) {
-      for (const {glyph, label, action, disabled} of entry.getActions() || []) {
+    menu.setAttribute('aria-label', `${translate('More actions')}: ${entry.getTitle?.() || track.title}`);
+    function addActions(actions) {
+      for (const {glyph, label, action, disabled} of actions) {
         if (typeof action === 'function') addAction(glyph || 'more', label, action, disabled);
       }
-    } else {
+    }
+    if (custom) addActions(entry.getActions() || []);
+    else {
       const actOnTrack = action => () => {
         const current = entry.getTrack();
         if (isCatalogTrack(current)) return action(current);
@@ -164,6 +167,7 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
         addAction('download', 'Save for offline', actOnTrack(item => showOfflineSave([item])));
         addAction('file-audio', 'Attach offline audio', actOnTrack(chooseOfflineAudio));
       }
+      addActions(entry.additionalActions?.() || []);
       if (entry.remove) addAction('close', entry.removeLabel || 'Remove from queue', actOnTrack(entry.remove));
     }
 
@@ -238,22 +242,26 @@ export function createTrackContextMenu({ player, toggleLike, openPlaylistPicker 
     button.setAttribute('aria-label', title ? `${label}: ${title}` : label);
   }
 
-  function makeMoreButton(entry) {
-    const button = el('button', 'icon-btn icon-action track-more-btn', icon('more'));
-    button.type = 'button';
-    button.dataset.trackMenu = '';
-    button.dataset.tooltip = 'More actions';
+  function bindMenuButton(button) {
     button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('aria-controls', menu.id);
     button.setAttribute('aria-expanded', 'false');
-    triggers.set(button, entry);
-    labelMoreButton(button, entry);
     button.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
       if (!menu.hidden && activeTrigger === button) close(true);
       else open(event, true);
     });
+  }
+
+  function makeMoreButton(entry) {
+    const button = el('button', 'icon-btn icon-action track-more-btn', icon('more'));
+    button.type = 'button';
+    button.dataset.trackMenu = '';
+    button.dataset.tooltip = 'More actions';
+    triggers.set(button, entry);
+    labelMoreButton(button, entry);
+    bindMenuButton(button);
     return button;
   }
 

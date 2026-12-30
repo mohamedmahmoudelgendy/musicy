@@ -505,10 +505,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum, se
       pending = undefined;
       updateArtist(result, result.sourceDirectories.length > 0);
       resolveCollectionHistory('artist', item, artist.item);
-      rememberArtistIdentity(artist.item, result.coverage).then(() => {
-        expireSearchHistory();
-        renderHistory();
-      });
+      rememberArtistIdentity(artist.item, result.coverage).then(renderHistory);
       return;
     } catch {
       if (pending !== request) return;

@@ -16,7 +16,7 @@ export function createOfflineSaveButton(getTracks, label) {
   return button;
 }
 
-function addTrackArtwork(container, track) {
+export function addTrackArtwork(container, track) {
   appendArtwork(container, track.artworkUrl || albumatyArtworkUrl(track.id));
 }
 
@@ -55,19 +55,37 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
   }
 
   function queueButton(track) {
-    return iconButton('queue-add', `Add ${track.title} to queue`, () => player.enqueueTrack(track, false));
+    return iconButton('queue-add', translate('Add {track} to queue', { track: track.title }),
+      () => player.enqueueTrack(track, false));
+  }
+
+  function paintLike(button) {
+    const liked = isLiked(button.dataset.trackLike);
+    const pressed = String(liked);
+    if (button.getAttribute('aria-pressed') !== pressed) {
+      button.setAttribute('aria-pressed', pressed);
+      button.classList.toggle('liked', liked);
+      button.replaceChildren(icon('heart', { filled: liked }));
+    }
+    button.title = translate(liked ? 'Remove from Liked Songs' : 'Save to Liked Songs');
+    button.setAttribute('aria-label', translate('Like {track}', { track: button.dataset.trackTitle }));
+  }
+
+  function refreshLikes() {
+    for (const button of document.querySelectorAll('[data-track-like]')) paintLike(button);
   }
 
   function libraryButtons(track) {
     if (track.sourceType === 'official') return [];
-    const liked = isLiked(track.id);
-    const like = iconButton('heart', `Like ${track.title}`, () => toggleLike(track), {
-      className: `icon-btn icon-action${liked ? ' liked' : ''}`,
-      filled: liked
-    });
-    like.title = liked ? 'Remove from Liked Songs' : 'Save to Liked Songs';
-    like.setAttribute('aria-pressed', String(liked));
-    const playlist = iconButton('playlist-add', `Add ${track.title} to playlist`, () => openPlaylistPicker(track));
+    const like = el('button', 'icon-btn icon-action');
+    like.type = 'button';
+    like.dataset.trackLike = track.id;
+    like.dataset.trackTitle = track.title;
+    like.addEventListener('click', () => toggleLike(track));
+    paintLike(like);
+    const playlist = iconButton('playlist-add', translate('Add {track} to playlist', { track: track.title }),
+      () => openPlaylistPicker(track));
+    playlist.dataset.trackPlaylist = '';
     return [like, playlist];
   }
 
@@ -160,5 +178,5 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
     state.recentTracks.slice(0, 4).forEach((t) => els.homeRecentGrid.appendChild(buildTrackCard(t)));
   }
 
-  return { buildTrackRow, renderRecent };
+  return { buildTrackRow, renderRecent, libraryButtons, queueButton, refreshLikes };
 }

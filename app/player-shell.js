@@ -5,7 +5,7 @@ export function mountPlayerShell() {
     <!-- Persistent Player Bar -->
     <footer class="player-bar" aria-label="Audio Player">
       <div class="player-track">
-        <button type="button" class="mobile-player-open" id="mobilePlayerOpenBtn" aria-label="Open now playing" aria-haspopup="dialog" aria-controls="mobilePlayerDialog"></button>
+        <button type="button" class="mobile-player-open" id="mobilePlayerOpenBtn" aria-label="Open now playing" data-label="Open now playing" aria-haspopup="dialog" aria-controls="mobilePlayerDialog"></button>
         <div class="player-art" id="deckArt" aria-hidden="true">
           <div class="eq-bars" id="deckEq"><span></span><span></span><span></span><span></span></div>
         </div>
@@ -56,19 +56,19 @@ export function mountPlayerShell() {
     <dialog class="mobile-player-dialog" id="mobilePlayerDialog" aria-labelledby="mobilePlayerHeading">
       <div class="mobile-player-content" id="mobilePlayerContent">
         <header class="mobile-player-header">
-          <button type="button" class="icon-btn" id="mobilePlayerCloseBtn" aria-label="Close now playing" autofocus><span class="player-close-chevron" aria-hidden="true"></span></button>
-          <h2 id="mobilePlayerHeading">Now playing</h2>
-          <button type="button" class="icon-btn" id="mobilePlayerQueueBtn" data-icon="queue" aria-label="Open queue" title="Open queue"></button>
+          <button type="button" class="icon-btn" id="mobilePlayerCloseBtn" aria-label="Close now playing" data-label="Close now playing" autofocus><span class="player-close-chevron" aria-hidden="true"></span></button>
+          <h2 id="mobilePlayerHeading" data-message="Now playing">Now playing</h2>
+          <button type="button" class="icon-btn" id="mobilePlayerQueueBtn" data-icon="queue" aria-label="Open queue" title="Open queue" data-label="Open queue" data-tooltip="Open queue"></button>
         </header>
-        <button type="button" class="mobile-up-next" id="mobileUpNext" aria-label="Open queue">
-          <strong>Up next</strong>
+        <button type="button" class="mobile-up-next" id="mobileUpNext" aria-labelledby="mobileUpNextHeading mobileUpNextTrack">
+          <strong id="mobileUpNextHeading" data-message="Up next">Up next</strong>
           <span class="mobile-library-row" id="mobileUpNextTrack"></span>
         </button>
       </div>
     </dialog>
 
     <!-- Mobile Bottom Navigation -->
-    <nav class="mobile-nav" aria-label="Mobile Navigation">
+    <nav class="mobile-nav" aria-label="Mobile navigation" data-label="Mobile navigation">
       <button type="button" class="mobile-nav-btn active" data-nav="home" id="mobNavHome" aria-current="page">
         <span data-icon="home"></span><span data-message="Home">Home</span>
       </button>

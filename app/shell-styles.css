@@ -190,12 +190,12 @@ wa-button.icon-action::part(base) {
 }
 
 .main-stage:focus-visible,
-.search-form:focus-within {
+#searchForm:focus-within {
   outline: 2px solid var(--accent-hover);
   outline-offset: -2px;
 }
 
-.global-search .search-input:focus-visible {
+#searchForm #searchInput:focus-visible {
   outline: none;
 }
 

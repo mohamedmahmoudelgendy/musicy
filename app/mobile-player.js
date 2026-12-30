@@ -4,7 +4,6 @@ export function bindMobilePlayer({ openQueue }) {
   const viewport = matchMedia(mobilePlayerQuery);
   const bar = document.querySelector('.player-bar');
   const dialog = document.getElementById('mobilePlayerDialog');
-  const content = document.getElementById('mobilePlayerContent');
   const openButton = document.getElementById('mobilePlayerOpenBtn');
   const closeButton = document.getElementById('mobilePlayerCloseBtn');
   const queueButton = document.getElementById('mobilePlayerQueueBtn');
@@ -24,7 +23,7 @@ export function bindMobilePlayer({ openQueue }) {
   dialog.addEventListener('close', () => {
     bar.prepend(...sections);
     if (dialog.returnValue === 'queue') openQueue();
-    else if (viewport.matches) openButton.focus({ preventScroll: true });
+    else if (!dialog.returnValue && viewport.matches) openButton.focus({ preventScroll: true });
     dialog.returnValue = '';
   });
   viewport.addEventListener('change', () => {
