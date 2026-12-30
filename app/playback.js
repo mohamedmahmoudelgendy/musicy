@@ -1,14 +1,15 @@
-import { createSmoothPlayback } from './smooth-playback.js';
+import { androidAdaptivePlayback, createSmoothPlayback } from './smooth-playback.js';
 import { playbackPreference } from './playback-preferences.js';
 import { combineSignals, waitForAbortable, withTimeout } from './abort.js';
 import { isCatalogTrack } from './catalog.js';
 import { isChartReference } from './chart-actions.js';
-import { networkMode, onlineTransitionAllowed } from './network-policy.js';
+import { networkMode, onlineTransitionAllowed, playbackNetworkAvailable } from './network-policy.js';
 import { nativePlaybackCheckpoint, releaseNativePlayback } from './local-playback.js';
 import { playbackDiagnostics } from './playback-diagnostics.js';
 import { ensureQueueUids, insertPlayNextOrder, makeQueueEntry, matchesPlaylistOccurrence, moveShuffleOccurrence,
   randomizedOrder, reconcileShuffleOrder, restoreUpcomingOrder, sameTrackList, trimQueueHistory } from './playback-queue.js';
 import { chooseRecordingAudio, recoverRecordingSource } from './recording-audio.js';
+import { recordingFileMatchKey } from './recording-match.js';
 import { privateHistoryEnabled, privateHistoryRevision } from './storage.js';
 
 export class Playback {
@@ -27,6 +28,7 @@ export class Playback {
   #timeoutSignal;
   #objectUrl;
   #smooth;
+  #adaptiveAndroid;
   #pendingRestore = 0;
   get shuffleActive() { return Array.isArray(this.#state.shuffleOrder); }
   get canShuffleUpcoming() { return this.#state.queue.length - Math.max(0, this.#state.currentIndex + 1) >= 2; }
@@ -101,7 +103,8 @@ export class Playback {
   }
 
   constructor({ state, audio, view, persist, onQueueChanged, onPlayed, loadTrack, loadTransitionStream,
-    beforeTrackEnd, sleepSetting, sleepHandoff, timeoutSignal = withTimeout }) {
+    loadRecordingCandidate, beforeTrackEnd, sleepSetting, sleepHandoff, timeoutSignal = withTimeout,
+    adaptiveAndroid = androidAdaptivePlayback() }) {
     this.#state = state;
     this.#audio = audio;
     this.#view = view;
@@ -113,35 +116,73 @@ export class Playback {
     this.#sleepHandoff = sleepHandoff;
     this.#loadTrack = loadTrack;
     this.#timeoutSignal = timeoutSignal;
+    this.#adaptiveAndroid = adaptiveAndroid;
     this.#smooth = createSmoothPlayback({
-      audio, settings: () => state,
+      audio, settings: () => state, adaptiveOnline: adaptiveAndroid, earlyOnline: adaptiveAndroid,
       getNext: () => {
-        if (!this.#canSmooth() || this.#isSleepDue()) return;
+        if (!this.#canPrepareNext() || (!adaptiveAndroid && !this.#canSmooth())) return;
         const next = state.queue[this.nextTrackIndex()];
         if (next !== state.queue[state.currentIndex]) return next;
       },
+      getNextIdentity: () => {
+        if (!adaptiveAndroid) return;
+        const index = this.nextTrackIndex();
+        const next = state.queue[index];
+        if (next) return JSON.stringify([index, next.uid, next.id, next.chartOrigin?.id, next.chartOrigin?.index,
+          recordingFileMatchKey(next), next.duration, next.album, this.#quality(), privateHistoryRevision()]);
+      },
       loadLocal: (track, signal) => loadTrack(track, signal, { localOnly: true }),
       loadOnline: loadTransitionStream,
-      onlineAllowed: onlineTransitionAllowed,
+      loadRecordingCandidate,
+      isChart: track => Boolean(track.chartOrigin || isChartReference(track)),
+      onlineAllowed: () => onlineTransitionAllowed() && (!adaptiveAndroid || this.#preparationPrivacyAllowed()),
+      getCurrent: () => adaptiveAndroid ? this.#attempt?.run : undefined,
+      getCurrentSource: () => this.#attempt?.run?.selected,
+      canMix: () => this.#canSmooth(),
+      canPrepare: track => track.sourceType !== 'device' && this.#attempt?.run?.started && !this.#isSleepDue(5),
+      canOverlap: seconds => !this.#isSleepDue(seconds),
+      diagnostics: () => this.#attempt?.diagnostics,
       onHandoff: (track, details, url, source) => this.#finishOverlap(track, details, url, source)
     });
   }
 
   #canSmooth() {
-    return playbackPreference('smoothTransitions') && !globalThis.document?.hidden
-      && this.#state.repeatMode !== 'one';
+    return playbackPreference('smoothTransitions') && !globalThis.document?.hidden && this.#state.repeatMode !== 'one';
   }
 
-  #isSleepDue() {
+  #canPrepareNext() {
+    return !globalThis.document?.hidden && this.#state.repeatMode !== 'one'
+      && !this.#isSleepDue(0);
+  }
+
+  #quality() { return globalThis.localStorage?.getItem('alpha-quality') || 'normal'; }
+
+  #preparationPrivacyAllowed() {
+    return Boolean(this.#attempt && !this.#attempt.privateAtStart && !privateHistoryEnabled()
+      && this.#attempt.historyRevision === privateHistoryRevision());
+  }
+
+  #isSleepDue(overlapSeconds) {
     const sleep = this.#sleepSetting?.();
-    return sleep?.option === 'track' || (sleep?.deadline > 0 && sleep.deadline <= Date.now() + 2500);
+    const rate = this.#audio.playbackRate > 0 ? this.#audio.playbackRate : 1;
+    const lookahead = this.#adaptiveAndroid ? overlapSeconds * 1000 / rate : 2500;
+    return sleep?.option === 'track' || (sleep?.deadline > 0 && sleep.deadline <= Date.now() + lookahead);
   }
 
   cancelTransition() { this.#smooth.cancel(); }
 
-  transitionNetworkChanged() { this.#smooth.networkChanged(); }
+  transitionPreferenceChanged() { this.#smooth.preferenceChanged(); }
 
-  updatePlaybackVolume() { this.#smooth.volumeChanged(); }
+  transitionSettingsChanged() { if (this.#adaptiveAndroid) this.#smooth.settingsChanged(); }
+
+  transitionNetworkChanged() {
+    this.#smooth.networkChanged();
+    if (this.#adaptiveAndroid && this.isLoading && !playbackNetworkAvailable()) {
+      this.#attempt?.networkController?.abort();
+    }
+  }
+
+  updatePlaybackVolume() { this.#smooth.volumeChanged(this.#attempt?.details?.blob); }
 
   #finishOverlap(item, localDetails, url, source) {
     const index = this.nextTrackIndex();
@@ -154,6 +195,10 @@ export class Playback {
     this.#attempt = this.#createAttempt(item, new Set());
     this.#attempt.details = details;
     this.#attempt.run = { started: true, controller: new AbortController(), source: this.#audio.src, selected: source };
+    if (this.#adaptiveAndroid && source) {
+      this.#attempt.firstPlaying = true;
+      this.#attempt.diagnostics?.record('playing', { phase: 'standby' });
+    }
     this.#view.updateDeckUI(item);
     this.#view.showPlaybackSource('Audio · ' + (source?.label || [details.sourceLabel, 'On device'].filter(Boolean).join(' · ')));
     this.#playbackStarted(this.#attempt, details);
@@ -191,6 +236,7 @@ export class Playback {
   #resetAudioSource() {
     this.#audio.pause();
     this.#audio.removeAttribute('src');
+    if (this.#adaptiveAndroid) this.#audio.crossOrigin = null;
     this.#audio.load();
     if (this.#objectUrl) URL.revokeObjectURL(this.#objectUrl);
     this.#objectUrl = undefined;
@@ -335,19 +381,21 @@ export class Playback {
       this.restoreSelection(restoreTime);
       return;
     }
-    return this.#selectAndPlay(index, restoreTime);
+    const metadata = this.#adaptiveAndroid ? this.#smooth.nextCandidate(item) : undefined;
+    return this.#selectAndPlay(index, restoreTime, new Set(), false, metadata);
   }
 
   #createAttempt(item, failed) {
     return {
-      item, uid: item.uid, controller: new AbortController(), failed, listenId: Symbol(),
+      item, uid: item.uid, controller: new AbortController(), failed, listenId: Symbol(), selectedAt: performance.now(),
       chart: Boolean(item.chartOrigin || isChartReference(item)),
-      diagnostics: playbackDiagnostics(), retryBudget: { available: true },
+      diagnostics: playbackDiagnostics(this.#adaptiveAndroid),
+      retryBudget: this.#adaptiveAndroid ? { delays: [300, 700] } : { available: true },
       privateAtStart: privateHistoryEnabled(), historyRevision: privateHistoryRevision()
     };
   }
 
-  async #selectAndPlay(index, restoreTime, failed = new Set(), fadeIn = false) {
+  async #selectAndPlay(index, restoreTime, failed = new Set(), fadeIn = false, preparedRecordingCandidate, preparedFailure) {
     const item = this.#state.queue[index];
     this.#cancelTrackLoad();
     this.#pendingRestore = 0;
@@ -355,6 +403,11 @@ export class Playback {
     this.#state.currentIndex = trimQueueHistory(this.#state.queue, index, this.#state.repeatMode);
     const attempt = this.#createAttempt(item, failed);
     attempt.fadeIn = fadeIn;
+    attempt.preparedRecordingCandidate = preparedRecordingCandidate;
+    if (preparedFailure) {
+      attempt.selectedAt = preparedFailure.selectedAt;
+      attempt.preparedFailure = preparedFailure;
+    }
     this.#attempt = attempt;
     this.#status = 'loading';
     this.#resetAudioSource();
@@ -371,6 +424,16 @@ export class Playback {
       && this.#state.queue[this.#state.currentIndex]?.uid === attempt.uid);
   }
 
+  #networkSignal(attempt) {
+    if (attempt.deadline) return attempt.deadline;
+    const remaining = Math.max(0, Math.ceil(35000 - (performance.now() - attempt.selectedAt)));
+    const controller = attempt.networkController = new AbortController();
+    if (!playbackNetworkAvailable()) controller.abort();
+    const signal = combineSignals(attempt.controller.signal, controller.signal);
+    return attempt.deadline = remaining > 0 ? this.#timeoutSignal(signal, remaining)
+      : AbortSignal.abort(new DOMException('Recording startup timed out', 'TimeoutError'));
+  }
+
   async #runAttempt(attempt, restoreTime, previousDetails, resume = false, reattach) {
     const { item, controller, diagnostics } = attempt;
     const selected = attempt.run?.selected;
@@ -380,24 +443,48 @@ export class Playback {
       : { restoreTime };
     run.controller = new AbortController();
     attempt.run = run;
-    if (attempt.chart && (!attempt.deadline || resume || reattach)) {
+    if (this.#adaptiveAndroid && (resume || reattach)) {
+      attempt.selectedAt = performance.now();
+      attempt.deadline = undefined;
+      attempt.retryBudget = { delays: [300, 700] };
+    } else if (!this.#adaptiveAndroid && attempt.chart && (!attempt.deadline || resume || reattach)) {
       attempt.deadline = this.#timeoutSignal(controller.signal, 35000);
     }
-    const signal = attempt.deadline
+    let signal = !this.#adaptiveAndroid && attempt.deadline
       ? combineSignals(run.controller.signal, attempt.deadline) : run.controller.signal;
     try {
       if (!previousDetails && !resume) await waitForAbortable(releaseNativePlayback(), signal);
       const candidateSignal = attempt.deadline || controller.signal;
       const details = previousDetails || (resume || reattach ? attempt.details
-        : await waitForAbortable(this.#loadTrack(item, signal, { playback: true, diagnostics, candidateSignal }), signal));
+        : await waitForAbortable(this.#loadTrack(item, signal, { playback: true, diagnostics, candidateSignal,
+          adaptiveAndroid: this.#adaptiveAndroid,
+          retryBudget: this.#adaptiveAndroid ? attempt.retryBudget : undefined,
+          networkSignal: this.#adaptiveAndroid ? () => this.#networkSignal(attempt) : undefined,
+          preparedRecordingCandidate: attempt.preparedRecordingCandidate,
+          timeoutSignal: this.#timeoutSignal }), signal));
+      if (!this.#currentRun(attempt, run)) return;
       attempt.details = details;
-      if (attempt.chart) {
+      run.network = this.#adaptiveAndroid && !details.blob && !details.local && !details.url?.startsWith('blob:');
+      if (run.network) {
+        signal = combineSignals(run.controller.signal, this.#networkSignal(attempt));
+        signal.throwIfAborted();
+        if (!details.sources && details.url) details.sources = [{ url: details.url }];
         details.retryBudget = attempt.retryBudget;
+        if (attempt.preparedFailure && details.sources) {
+          const { source, error } = attempt.preparedFailure;
+          (details.tried ??= new Set()).add(source.url);
+          recoverRecordingSource(details, source, error);
+          attempt.preparedFailure = undefined;
+        }
+      }
+      if (attempt.chart) {
         details.maxSources = 2;
+        if (!this.#adaptiveAndroid) details.retryBudget = attempt.retryBudget;
       }
       if (!resume) {
         const source = reattach?.selected || (!reattach && details.sources && await chooseRecordingAudio(this.#audio, details, signal, {
-          timeoutSignal: this.#timeoutSignal, metadataTimeout: attempt.chart ? 8000 : undefined, diagnostics
+          timeoutSignal: this.#timeoutSignal, metadataTimeout: attempt.chart || run.network ? 8000 : undefined, diagnostics,
+          adaptiveAndroid: this.#adaptiveAndroid
         }));
         if (!this.#currentRun(attempt, run)) {
           if (source?.objectUrl) URL.revokeObjectURL(source.objectUrl);
@@ -408,8 +495,12 @@ export class Playback {
         if (reattach) this.#audio.src = reattach.source;
         else if (!source) {
           diagnostics?.record('source', { kind: details.temporary ? 'temporary' : details.blob ? 'local' : 'direct' });
-          if (diagnostics) this.#audio.addEventListener('loadedmetadata', () => diagnostics.record('metadata'),
+          if (diagnostics) {
+            const started = performance.now();
+            this.#audio.addEventListener('loadedmetadata', () => diagnostics.record('metadata',
+              this.#adaptiveAndroid ? { durationMs: Math.round(performance.now() - started) } : undefined),
             { once: true, signal: run.controller.signal });
+          }
           this.#audio.src = this.#objectUrl || diagnostics?.sourceUrl(details.url || '') || details.url;
         }
         run.source = this.#audio.src;
@@ -433,13 +524,18 @@ export class Playback {
         if (details.local || source) this.#view.showPlaybackSource('Audio · ' +
           (details.local ? [details.sourceLabel, 'On device'].filter(Boolean).join(' · ') : source.label));
       }
-      const startSignal = attempt.chart && (run.selected || details.recoverTemporary)
+      const startSignal = (attempt.chart && !this.#adaptiveAndroid && (run.selected || details.recoverTemporary)) || run.network
         ? this.#timeoutSignal(signal, 8000) : signal;
       if (attempt.fadeIn) this.#smooth.fadeIn();
+      if (this.#adaptiveAndroid && diagnostics && !attempt.firstPlaying) this.#audio.addEventListener('playing', () => {
+        if (!this.#currentRun(attempt, run) || run.source !== this.#audio.src) return;
+        attempt.firstPlaying = true;
+        diagnostics.record('playing');
+      }, { once: true, signal: run.controller.signal });
       await waitForAbortable(this.#audio.play(), startSignal);
       if (!this.#currentRun(attempt, run)) return;
       run.started = true;
-      diagnostics?.record('playing');
+      diagnostics?.record(this.#adaptiveAndroid ? 'play-resolved' : 'playing');
       this.#playbackStarted(attempt, details);
       attempt.fadeIn = false;
     } catch (error) {
@@ -488,6 +584,8 @@ export class Playback {
         void this.#runAttempt(attempt, time, fallback);
         return;
       }
+      if (this.#adaptiveAndroid) attempt.diagnostics?.record('skip', { reason: name === 'OfflineRecordingError' ? 'offline'
+        : name === 'TimeoutError' || attempt.deadline?.aborted ? 'timeout' : 'sources-exhausted' });
       if (attempt.item.chartOrigin || isChartReference(attempt.item)) globalThis.document?.dispatchEvent(
         new CustomEvent('musicy-chart-unavailable', { detail: { id: attempt.item.id, chartOrigin: attempt.item.chartOrigin } }));
       const offline = name === 'OfflineRecordingError';
@@ -584,13 +682,14 @@ export class Playback {
 
   handleAudioEnded() {
     if (!this.#audio.ended || this.isLoading) return;
-    if (this.#canSmooth() && !this.#isSleepDue() && this.#smooth.ended()) return;
+    if (!this.#adaptiveAndroid && this.#canSmooth() && !this.#isSleepDue(0) && this.#smooth.ended()) return;
     this.playNext(true);
   }
 
   playNext(fromEnded = false) {
-    this.#smooth.cancel();
+    if (!this.#adaptiveAndroid) this.#smooth.cancel();
     if (fromEnded && this.#beforeTrackEnd?.()) {
+      if (this.#adaptiveAndroid) this.#smooth.cancel();
       this.#status = 'paused';
       this.#view.updatePlayPauseUI(false);
       this.notifyPlaybackState();
@@ -598,6 +697,7 @@ export class Playback {
     }
     if (this.#state.queue.length === 0) return;
     if (fromEnded && this.#state.repeatMode === 'one') {
+      if (this.#adaptiveAndroid) this.#smooth.cancel();
       this.#audio.currentTime = 0;
       const attempt = this.#attempt;
       if (attempt) void this.#runAttempt(attempt, 0, undefined, true);
@@ -605,8 +705,24 @@ export class Playback {
     }
     const next = this.nextTrackIndex();
     if (next >= 0) {
-      void this.#selectAndPlay(next, 0, new Set(), fromEnded && this.#canSmooth());
+      const fadeIn = fromEnded && this.#canSmooth() && (!this.#adaptiveAndroid || Boolean(this.#attempt?.details?.blob));
+      const item = this.#state.queue[next];
+      const metadata = this.#adaptiveAndroid ? this.#smooth.nextCandidate(item) : undefined;
+      if (this.#adaptiveAndroid) {
+        if (this.#smooth.pendingHandoff()) return;
+        if (fromEnded && this.#canSmooth() && !this.#isSleepDue(0) && this.#smooth.ended()) return;
+        const selectedAt = performance.now();
+        if (this.#smooth.playPrepared(item, (error, source) => {
+          if (error?.name === 'NotAllowedError' || error?.name === 'AbortError' || error?.code === 1) {
+            this.#state.currentIndex = trimQueueHistory(this.#state.queue, next, this.#state.repeatMode);
+            this.restoreSelection();
+            if (error?.name === 'NotAllowedError') this.#view.showPlaybackSource(error.message);
+          } else void this.#selectAndPlay(next, 0, new Set(), fadeIn, metadata, { error, source, selectedAt });
+        })) return;
+      }
+      void this.#selectAndPlay(next, 0, new Set(), fadeIn, metadata);
     } else if (fromEnded) {
+      if (this.#adaptiveAndroid) this.#smooth.cancel();
       this.#status = 'ended';
       this.#view.updatePlayPauseUI(false);
       this.notifyPlaybackState();

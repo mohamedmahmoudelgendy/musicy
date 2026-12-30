@@ -3,11 +3,13 @@ import { test } from 'node:test';
 import { catalogStore, smartCachePlan } from '../app/catalog-store.js';
 import { decideRequest, installNetworkPolicy, setNetworkMode, smartDownloadAllowed } from '../app/network-policy.js';
 import { resolveTransitionStream } from '../app/offline-audio.js';
+import { Playback } from '../app/playback.js';
 import { playbackPreference, setPlaybackPreference } from '../app/playback-preferences.js';
 import { selectPlaybackSource } from '../app/playback-source.js';
 import { SMART_AGE, SMART_PERMISSION } from '../app/smart-cache.js';
 import { advanceListening, bindSmartOffline, recordQualifiedListen } from '../app/smart-offline.js';
-import { createPlaybackOutput, createSmoothPlayback, pcmSilenceEdges } from '../app/smooth-playback.js';
+import { adaptiveOverlap, androidAdaptivePlayback, createPlaybackOutput, createSmoothPlayback, outroRepetition,
+  pcmSilenceEdges, rmsWindows } from '../app/smooth-playback.js';
 
 const track = { id: 'fixture', title: 'Fixture', artist: 'Synthetic', duration: 100 };
 const sample = new Blob([new Uint8Array(50)], { type: 'audio/wav' });
@@ -280,49 +282,511 @@ test('online transition lookup uses only authorized metadata and requires one ma
 function onlineOverlapFixture(options = {}) {
   const main = new AudioFixture();
   main.duration = 30;
+  main.volume = 0.8;
   const alternate = new AudioFixture();
   alternate.duration = 12;
   alternate.paused = true;
+  alternate.buffered = { length: 1, start: () => 0, end: () => 8 };
+  alternate.seekable = alternate.buffered;
   const audio = createPlaybackOutput(main, () => alternate);
   const next = { id: 'next' };
   const moved = [];
   const smooth = createSmoothPlayback({ audio, settings: () => ({ volume: 0.8, muted: false }),
-    getNext: () => next, loadLocal: async () => undefined, onlineAllowed: () => true,
+    adaptiveOnline: true, getNext: () => next, loadLocal: async () => undefined, onlineAllowed: () => true,
     loadOnline: async () => transitionSource, onHandoff: (...args) => moved.push(args), ...options });
   return { main, alternate, audio, next, moved, smooth };
 }
 
-test('authorized online overlap stages once near the end and promotes normal streaming', async () => {
-  let requests = 0;
-  const { main, alternate, audio, next, moved, smooth } = onlineOverlapFixture({
-    loadOnline: async () => { requests++; return transitionSource; }
+async function preparedNextFixture(t, { adaptiveAndroid = true, startStandby, loadTransition, localTrack } = {}) {
+  const appWindow = new EventTarget();
+  const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage() });
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected request'); });
+  globalThis.window = appWindow;
+  t.after(() => {
+    delete globalThis.window;
+    if (storageDescriptor) Object.defineProperty(globalThis, 'localStorage', storageDescriptor);
+    else delete globalThis.localStorage;
   });
+  installNetworkPolicy();
+  const network = (metered = false) => appWindow.dispatchEvent(new CustomEvent('musicy-native-network', {
+    detail: { transport: 'wifi', metered, saveData: false }
+  }));
+  network();
+  const main = new AudioFixture();
+  const alternate = new AudioFixture();
+  const ranges = seconds => ({ length: 1, start: () => 0, end: () => seconds });
+  main.duration = 30;
+  main.buffered = ranges(30);
+  alternate.duration = 12;
+  alternate.paused = true;
+  alternate.buffered = ranges(12);
+  const audio = createPlaybackOutput(main, () => alternate);
+  const loads = [], requests = [], listened = [], deck = [];
+  let sleep, clicks = 0;
+  const state = { queue: [], currentIndex: -1, volume: 0.8, muted: false, repeatMode: 'off' };
+  alternate.play = () => {
+    clicks++;
+    if (startStandby) return startStandby(alternate);
+    alternate.paused = false;
+    return Promise.resolve();
+  };
+  const player = new Playback({ state, audio, adaptiveAndroid,
+    sleepSetting: () => sleep, beforeTrackEnd: () => sleep?.option === 'track',
+    view: new Proxy({ updateDeckUI: track => deck.push(track?.uid) }, { get: (target, prop) => target[prop] || (() => {}) }),
+    persist() {}, onQueueChanged() {}, onPlayed: track => listened.push(track.uid),
+    loadTrack(track, signal, { localOnly }) {
+      loads.push({ uid: track.uid, localOnly: Boolean(localOnly) });
+      if (localOnly) return localTrack ? { blob: fixtureWav() } : undefined;
+      return { url: 'fixture:' + track.id };
+    },
+    loadTransitionStream(track, signal) {
+      requests.push({ uid: track.uid, signal });
+      return loadTransition ? loadTransition(track, signal) : transitionSource;
+    }
+  });
+  t.after(() => player.clearQueue());
+  player.queueTrackList(['a', 'b', 'c'].map(letter => ({ id: 'yt-' + letter.repeat(11), title: letter,
+    artist: 'Synthetic', sourceType: 'ytmusic', duration: letter === 'a' ? 30 : 12 })), { startIndex: 0 });
+  await ready();
+  const progress = seconds => {
+    main.currentTime = seconds;
+    player.notifyPlaybackState('timeupdate');
+  };
+  async function warm() { progress(0); progress(2.1); await ready(); }
+  return { player, state, main, alternate, audio, loads, requests, listened, deck, progress, warm, network, ranges,
+    clicks: () => clicks, sleepAt: value => { sleep = value; } };
+}
+
+test('Android Next promotes a ready muted standby in the click with mixing disabled and commits once', async t => {
+  let accept;
+  const fixture = await preparedNextFixture(t, { startStandby: alternate => new Promise(resolve => {
+    accept = () => { alternate.paused = false; resolve(); };
+  }) });
+  const { player, main, alternate, state, progress, requests, listened, loads, deck } = fixture;
+  main.buffered = fixture.ranges(4);
+  progress(0);
+  progress(2.1);
+  await ready();
+  assert.equal(requests.length, 0);
+  main.buffered = fixture.ranges(30);
+  progress(3);
+  await ready();
+  assert.equal(requests.length, 1);
+  assert.equal(alternate.src, transitionSource.url);
+  assert.equal(alternate.paused, true);
+  assert.equal(alternate.volume, 0);
+  assert.equal(main.volume, 0.8);
+  player.playNext();
+  assert.equal(fixture.clicks(), 1);
+  player.playNext();
+  main.ended = true;
+  player.handleAudioEnded();
+  accept();
+  await ready();
+  player.handleAudioEnded();
+  assert.equal(state.currentIndex, 1);
+  assert.equal(fixture.clicks(), 1);
+  assert.deepEqual(listened, state.queue.slice(0, 2).map(track => track.uid));
+  assert.deepEqual(deck.filter(uid => uid === state.queue[1].uid), [state.queue[1].uid]);
+  assert.deepEqual(loads.filter(load => !load.localOnly).map(load => load.uid), [state.queue[0].uid]);
+  assert.equal(alternate.volume, 0.8);
+});
+
+test('Android Next does not wait for a cold or insufficient standby', async t => {
+  const fixture = await preparedNextFixture(t, { loadTransition: () => new Promise(() => {}) });
+  await fixture.warm();
+  fixture.player.playNext();
+  await ready();
+  assert.equal(fixture.requests[0].signal.aborted, true);
+  assert.equal(fixture.clicks(), 0);
+  assert.equal(fixture.state.currentIndex, 1);
+  assert.equal(fixture.player.snapshot.playing, true);
+});
+
+test('standby denial stays paused and a network failure uses the normal foreground source', async t => {
+  for (const kind of ['NotAllowedError', 'NetworkError']) {
+    await t.test(kind, async scoped => {
+      scoped.mock.timers.enable({ apis: ['setTimeout'] });
+      const fixture = await preparedNextFixture(scoped, { startStandby: () => Promise.reject(new DOMException('Fixture', kind)) });
+      await fixture.warm();
+      fixture.player.playNext();
+      await ready();
+      scoped.mock.timers.tick(300);
+      await ready();
+      assert.equal(fixture.state.currentIndex, 1);
+      assert.equal(fixture.player.snapshot.playing, kind === 'NetworkError');
+      assert.equal(fixture.loads.filter(load => !load.localOnly).length, kind === 'NetworkError' ? 2 : 1);
+    });
+  }
+});
+
+test('queue, metering, seek and sleep discard Android standby, and desktop does not prebuffer', async t => {
+  for (const cause of ['queue', 'metering', 'seek', 'sleep', 'repeat', 'local', 'desktop']) {
+    await t.test(cause, async scoped => {
+      const fixture = await preparedNextFixture(scoped, { adaptiveAndroid: cause !== 'desktop', localTrack: cause === 'local' });
+      const { player, state, alternate, requests, progress, main } = fixture;
+      if (cause === 'repeat') state.repeatMode = 'one';
+      await fixture.warm();
+      if (['repeat', 'local', 'desktop'].includes(cause)) assert.equal(requests.length, 0);
+      else {
+        assert.equal(requests.length, 1);
+        if (cause === 'queue') player.moveQueueItem(2, 1);
+        else if (cause === 'metering') { fixture.network(true); player.transitionNetworkChanged(); }
+        else if (cause === 'seek') player.notifyPlaybackState('seeking');
+        else {
+          fixture.sleepAt({ deadline: Date.now() + 2000 });
+          progress(2.2);
+        }
+        assert.equal(requests[0].signal.aborted, true);
+      }
+      assert.equal(alternate.src, '');
+      assert.equal(main.volume, 0.8);
+    });
+  }
+});
+
+test('the Android browser marker selects adaptive streaming and desktop keeps the original preloader', async t => {
+  const agent = t.mock.getter(Object.getPrototypeOf(navigator), 'userAgent', () => 'Fixture Desktop');
+  assert.equal(androidAdaptivePlayback(), false);
+  const { main, alternate, smooth } = onlineOverlapFixture({ adaptiveOnline: undefined });
   main.currentTime = 22;
   smooth.tick();
   await ready();
   smooth.tick();
-  assert.equal(requests, 0);
+  assert.equal(alternate.src, '');
   main.currentTime = 24;
   smooth.tick();
   await ready();
-  assert.equal(requests, 1);
   assert.equal(alternate.preload, 'metadata');
   assert.equal(alternate.src, transitionSource.url);
-  assert.equal(alternate.volume, 0);
-  assert.equal(alternate.paused, true);
+  alternate.readyState = 1;
+  alternate.buffered = { length: 0 };
   main.currentTime = 28;
   smooth.tick();
   await ready();
-  main.currentTime = 29;
+  assert.equal(alternate.paused, false);
+  smooth.cancel();
+  agent.mock.mockImplementation(() => 'Fixture Mobile MusicyAndroid');
+  assert.equal(androidAdaptivePlayback(), true);
+});
+
+test('authorized online overlap stages early and only fades after the next clock moves', async () => {
+  let requests = 0;
+  const { main, alternate, audio, next, moved, smooth } = onlineOverlapFixture({
+    loadOnline: async () => { requests++; return transitionSource; }
+  });
+  main.currentTime = 20;
   smooth.tick();
-  assert.equal(main.volume, 0.4);
-  assert.equal(alternate.volume, 0.4);
+  await ready();
+  assert.equal(requests, 0);
+  main.currentTime = 21;
+  smooth.tick();
+  await ready();
+  smooth.tick();
+  await ready();
+  assert.equal(requests, 1);
+  assert.equal(alternate.preload, 'auto');
+  assert.equal(alternate.src, transitionSource.url);
+  assert.equal(alternate.volume, 0);
+  assert.equal(alternate.paused, true);
+  main.currentTime = 29.5;
+  smooth.tick();
+  await ready();
+  main.currentTime = 29.6;
+  smooth.tick();
+  assert.equal(main.volume, 0.8);
+  assert.equal(alternate.volume, 0);
+  alternate.currentTime = 0.1;
+  smooth.tick();
+  main.currentTime = 29.8;
+  alternate.currentTime = 0.3;
+  smooth.tick();
+  assert.ok(Math.abs(main.volume - 0.4) < 1e-10);
+  assert.ok(Math.abs(alternate.volume - 0.4) < 1e-10);
   main.currentTime = 30;
   assert.equal(smooth.ended(), true);
   assert.equal(audio.src, transitionSource.url);
   assert.equal(main.src, '');
   assert.deepEqual(moved, [[next, undefined, undefined, transitionSource]]);
   assert.equal(smooth.ended(), false);
+});
+
+test('metadata without contiguous overlap buffer leaves the outgoing level intact', async () => {
+  const { main, alternate, moved, smooth } = onlineOverlapFixture();
+  main.currentTime = 22;
+  alternate.readyState = 1;
+  alternate.buffered = {
+    length: 2, start: index => index ? 0.6 : 0, end: index => index ? 5 : 0.4
+  };
+  smooth.tick();
+  await ready();
+  smooth.tick();
+  await ready();
+  alternate.readyState = 3;
+  alternate.dispatchEvent(new Event('canplay'));
+  main.currentTime = 29.6;
+  smooth.tick();
+  assert.equal(alternate.paused, true);
+  assert.equal(main.volume, 0.8);
+  main.currentTime = 29.75;
+  alternate.buffered = { length: 1, start: () => 0, end: () => 0.8 };
+  alternate.dispatchEvent(new Event('progress'));
+  smooth.tick();
+  await ready();
+  assert.equal(alternate.paused, false);
+  assert.equal(main.volume, 0.8);
+  alternate.currentTime = 0.05;
+  main.currentTime = 29.8;
+  smooth.tick();
+  assert.equal(smooth.ended(), true);
+  assert.equal(moved.length, 1);
+});
+
+function fixtureEnergy(seconds, amplitude) {
+  const rate = 8000;
+  const samples = Float32Array.from({ length: rate * seconds }, (_, i) =>
+    amplitude(i / rate) * Math.sin(i * Math.PI / 10));
+  return rmsWindows([samples], rate);
+}
+
+test('online planner measures a longer overlap for a quiet tail and quiet start', async () => {
+  const quiet = fixtureEnergy(4, () => 0.001);
+  const falling = fixtureEnergy(6, seconds => seconds < 1 ? 0.3 : 0);
+  const loud = fixtureEnergy(6, () => 0.3);
+  assert.equal(quiet.length, 80);
+  assert.ok(quiet[0] < 0.001);
+  assert.equal(adaptiveOverlap(falling, quiet), 4);
+  assert.equal(adaptiveOverlap(loud, loud), 0.5);
+  assert.equal(adaptiveOverlap([], quiet), 0.5);
+  assert.equal(adaptiveOverlap(falling, []), 1);
+  assert.equal(adaptiveOverlap(loud, []), 0.5);
+  for (const [outro, intro, shouldStart] of [[falling, quiet, true], [loud, loud, false]]) {
+    const outgoing = { ...transitionSource, transitionAnalysis: { outro } };
+    const { main, alternate, smooth } = onlineOverlapFixture({
+      getCurrentSource: () => outgoing,
+      loadOnline: async () => ({ ...transitionSource, transitionAnalysis: { intro: intro.slice(0, 80) } })
+    });
+    main.currentTime = 22;
+    smooth.tick();
+    await ready();
+    smooth.tick();
+    await ready();
+    main.currentTime = 27.2;
+    smooth.tick();
+    await ready();
+    assert.equal(!alternate.paused, shouldStart);
+    assert.equal(alternate.currentTime, 0);
+    assert.equal(main.volume, 0.8);
+    smooth.cancel();
+  }
+});
+
+test('spectral comparison distinguishes the same fading phrase from unrelated tones with identical RMS', () => {
+  const phrase = (same, fading, noisy = false) => Array.from({ length: 80 }, (_, slot) => {
+    const bands = new Float32Array(24);
+    const theme = Math.floor((slot % 40) / 5);
+    bands[noisy ? 0 : theme + (slot < 40 || same ? 0 : 8)] = 1;
+    return { slot, rms: slot < 40 || !fading ? 0.12 : 0.025, bands };
+  });
+  assert.equal(outroRepetition(phrase(true, true)), 4);
+  assert.equal(outroRepetition(phrase(false, true)), undefined);
+  assert.equal(outroRepetition(phrase(true, false)), undefined);
+  assert.equal(outroRepetition(phrase(true, true, true)), undefined);
+  assert.equal(outroRepetition(phrase(true, true).filter(frame => frame.slot < 20 || frame.slot > 60)), undefined);
+  const quiet = fixtureEnergy(4, () => 0.015);
+  const tapering = fixtureEnergy(8, time => time < 4 ? 0.12 : 0.025);
+  assert.equal(adaptiveOverlap(tapering, quiet, 4), 4);
+  assert.ok(adaptiveOverlap(tapering, quiet) < 4);
+  assert.equal(adaptiveOverlap(fixtureEnergy(8, () => 0.25), quiet, 4), 0.5);
+  assert.equal(adaptiveOverlap([], quiet, 4), 0.5);
+});
+
+function mockAudioCapture(t) {
+  const captures = [];
+  function capture(element, amplitude) {
+    const track = { muted: false, readyState: 'live', stop() { this.readyState = 'ended'; } };
+    captures.push(track);
+    element.captureStream = () => ({
+      getTracks: () => [track], getAudioTracks: () => [track], amplitude: () => amplitude(element.currentTime)
+    });
+  }
+  class AudioContextFixture {
+    state = 'running';
+    sampleRate = 8000;
+    createMediaStreamSource(stream) {
+      return { connect: analyser => { analyser.stream = stream; } };
+    }
+    createAnalyser() {
+      return { getFloatTimeDomainData(samples) {
+        const amplitude = this.stream.amplitude();
+        for (let i = 0; i < samples.length; i++) samples[i] = amplitude * Math.sin(i * Math.PI / 10);
+      } };
+    }
+    close() { return Promise.resolve(); }
+  }
+  const original = globalThis.AudioContext;
+  globalThis.AudioContext = AudioContextFixture;
+  t.after(() => {
+    if (original) globalThis.AudioContext = original;
+    else delete globalThis.AudioContext;
+  });
+  return { capture, captures };
+}
+
+test('readable captures drive live adaptive overlap and the intro probe restarts at zero', async t => {
+  const { capture, captures } = mockAudioCapture(t);
+  const loggedPlays = [];
+  const diagnostics = [];
+  const { main, alternate, smooth } = onlineOverlapFixture({
+    getCurrentSource: () => transitionSource,
+    diagnostics: () => ({ record: (stage, fields) => diagnostics.push([stage, fields]) })
+  });
+  capture(main, time => time <= 24.4 ? 0.3 : 0);
+  capture(alternate, () => 0.001);
+  alternate.play = function() {
+    loggedPlays.push({ time: this.currentTime, volume: this.volume, outgoing: main.currentTime });
+    return AudioFixture.prototype.play.call(this);
+  };
+  main.currentTime = 21;
+  smooth.tick();
+  await ready();
+  smooth.tick();
+  await ready();
+  smooth.tick();
+  await ready();
+  assert.deepEqual(loggedPlays, [{ time: 0, volume: 0, outgoing: 21 }]);
+  for (let index = 1; index <= 190 && loggedPlays.length < 2; index++) {
+    const step = index % 2 ? 0.047 : 0.041;
+    main.currentTime += step;
+    if (!alternate.paused) alternate.currentTime += step;
+    smooth.tick();
+    await ready();
+    assert.equal(main.volume, 0.8);
+  }
+  assert.equal(loggedPlays.length, 2);
+  assert.equal(loggedPlays[1].time, 0);
+  assert.equal(loggedPlays[1].volume, 0);
+  assert.ok(loggedPlays[1].outgoing < 28);
+  alternate.currentTime += 0.05;
+  main.currentTime += 0.05;
+  smooth.tick();
+  assert.deepEqual(diagnostics.find(([stage]) => stage === 'transition-probe')[1],
+    { probeOutcome: 'ready', probeSampleCount: 12 });
+  const planned = diagnostics.find(([stage]) => stage === 'transition-start')[1];
+  assert.equal(planned.probeOutcome, 'ready');
+  assert.equal(planned.probeSampleCount, 12);
+  assert.equal(planned.introSampleCount, 12);
+  assert.ok(planned.outroSampleCount >= 12);
+  assert.ok(planned.targetSeconds >= 2);
+  smooth.cancel();
+  assert.ok(captures.every(track => track.readyState === 'ended'));
+  assert.equal(main.volume, 0.8);
+  assert.equal(alternate.src, '');
+});
+
+test('stalled, opaque, zero and sparsely sampled probes fall back with standby paused at zero', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { capture } = mockAudioCapture(t);
+  for (const outcome of ['wall-timeout', 'capture-opaque', 'all-zero', 'media-timeout']) {
+    const diagnostics = [];
+    const { main, alternate, smooth } = onlineOverlapFixture({
+      getCurrentSource: () => transitionSource,
+      diagnostics: () => ({ record: (stage, fields) => diagnostics.push([stage, fields]) })
+    });
+    capture(main, () => 0.3);
+    if (outcome === 'capture-opaque') {
+      alternate.captureStream = () => { throw new DOMException('Opaque stream', 'SecurityError'); };
+    } else capture(alternate, () => outcome === 'all-zero' ? 0 : 0.001);
+    main.currentTime = 21;
+    smooth.tick();
+    await ready();
+    smooth.tick();
+    await ready();
+    smooth.tick();
+    await ready();
+    assert.equal(alternate.paused, outcome === 'capture-opaque');
+    if (outcome === 'all-zero' || outcome === 'media-timeout') {
+      const step = outcome === 'all-zero' ? 0.051 : 0.26;
+      while (!alternate.paused && alternate.currentTime < 1.1) {
+        main.currentTime += step;
+        alternate.currentTime += step;
+        smooth.tick();
+        await ready();
+      }
+    }
+    t.mock.timers.tick(1500);
+    assert.equal(alternate.paused, true);
+    const probe = diagnostics.find(([stage]) => stage === 'transition-probe')[1];
+    assert.equal(probe.probeOutcome, outcome);
+    assert.equal(probe.probeSampleCount, outcome === 'all-zero' ? 12 : outcome === 'media-timeout' ? 3 : 0);
+    assert.equal(alternate.currentTime, 0);
+    assert.equal(alternate.src, transitionSource.url);
+    assert.equal(main.volume, 0.8);
+    main.currentTime = 29.5;
+    smooth.tick();
+    await ready();
+    assert.equal(alternate.paused, false);
+    assert.equal(alternate.volume, 0);
+    smooth.cancel();
+  }
+});
+
+test('an approved source with no CORS support retries normal streaming in the same standby element', async t => {
+  const original = globalThis.AudioContext;
+  globalThis.AudioContext = class {};
+  t.after(() => {
+    if (original) globalThis.AudioContext = original;
+    else delete globalThis.AudioContext;
+  });
+  const { main, alternate, smooth } = onlineOverlapFixture();
+  alternate.captureStream = () => { throw new DOMException('Opaque origin', 'SecurityError'); };
+  const requests = [];
+  alternate.load = function() {
+    if (!this.src) return;
+    requests.push([this.src, this.crossOrigin]);
+    this.error = this.crossOrigin ? { code: 4 } : null;
+    this.readyState = this.error ? 0 : 4;
+  };
+  main.currentTime = 21;
+  smooth.tick();
+  await ready();
+  smooth.tick();
+  await ready();
+  assert.deepEqual(requests, [[transitionSource.url, 'anonymous'], [transitionSource.url, null]]);
+  assert.equal(alternate.src, transitionSource.url);
+  assert.equal(alternate.paused, true);
+  assert.equal(main.volume, 0.8);
+  smooth.cancel();
+});
+
+test('sleep eligibility uses the overlap length and rejected standby play does not fade', async () => {
+  const checked = [];
+  const diagnostics = [];
+  let sleepsIn = 0.2;
+  const { main, alternate, smooth, moved } = onlineOverlapFixture({
+    diagnostics: () => ({ record: (stage, fields) => diagnostics.push([stage, fields]) }),
+    canOverlap: seconds => { checked.push(seconds); return seconds < sleepsIn; }
+  });
+  alternate.play = () => Promise.reject(new DOMException('Fixture denied', 'NotAllowedError'));
+  main.currentTime = 22;
+  smooth.tick();
+  await ready();
+  smooth.tick();
+  await ready();
+  main.currentTime = 29.5;
+  smooth.tick();
+  assert.equal(alternate.paused, true);
+  sleepsIn = 1;
+  main.currentTime = 29.6;
+  smooth.tick();
+  await ready();
+  assert.equal(alternate.src, '');
+  assert.equal(main.volume, 0.8);
+  assert.equal(smooth.ended(), false);
+  assert.deepEqual(moved, []);
+  assert.equal(checked[0], 0.5);
+  assert.ok(diagnostics.some(([stage, { reason }]) => stage === 'transition-cancelled' && reason === 'play-rejected'));
 });
 
 test('online overlap rejects unverified streams and cancels when media duration differs', async () => {

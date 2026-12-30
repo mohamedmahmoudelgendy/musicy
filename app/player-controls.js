@@ -80,8 +80,11 @@ function bindFullscreen(button) {
 
 export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
   document.addEventListener('musicy-playback-preference', event => {
-    if (event.detail === 'smoothTransitions') player.cancelTransition();
+    if (event.detail === 'smoothTransitions') player.transitionPreferenceChanged();
   });
+  for (const event of ['musicy-private-history', 'musicy-audio-quality']) {
+    document.addEventListener(event, () => player.transitionSettingsChanged());
+  }
   document.addEventListener('visibilitychange', () => { if (document.hidden) player.cancelTransition(); });
   const transitionNetworkChanged = () => player.transitionNetworkChanged();
   document.addEventListener('musicy-network-policy', transitionNetworkChanged);

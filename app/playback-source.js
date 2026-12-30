@@ -24,7 +24,7 @@ export async function findSavedRecording(track, signal, { readSaved, matchingSav
 export async function selectPlaybackSource(track, signal,
   { mode, readLibrary, readFile, readSaved = readFile, matchingSavedFiles, readCatalog, getLoadedCatalog,
     candidates, readTemporary, removeTemporary, touchTemporary, online = () => mode !== 'offline' },
-  { playback = false, candidateSignal = signal, localOnly = false } = {}) {
+  { playback = false, candidateSignal = signal, networkSignal, localOnly = false, retryBudget } = {}) {
   signal.throwIfAborted();
   const offline = mode === 'offline';
   const chartReference = isChartReference(track);
@@ -60,7 +60,8 @@ export async function selectPlaybackSource(track, signal,
     stored = await readLocal(indexed);
     if (stored) return stored;
   }
-  const remote = () => ({ sources: candidates(track, indexed, catalog?.artist(track.artistId), candidateSignal) });
+  const remote = () => ({ sources: candidates(track, indexed, catalog?.artist(track.artistId),
+    networkSignal?.() || candidateSignal, retryBudget) });
   if (smart) {
     const invalidateTemporary = () => { void removeTemporary?.(id).catch(() => {}); };
     return playback ? { ...smart, invalidateTemporary, recoverTemporary: () => {

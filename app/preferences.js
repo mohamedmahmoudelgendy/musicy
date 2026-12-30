@@ -24,7 +24,10 @@ export function bindPreferences(options) {
   }
   const quality = document.querySelector('#alphaQuality');
   quality.value = localStorage.getItem('alpha-quality') || 'normal';
-  quality.onchange = () => localStorage.setItem('alpha-quality',quality.value);
+  quality.onchange = () => {
+    localStorage.setItem('alpha-quality', quality.value);
+    document.dispatchEvent(new Event('musicy-audio-quality'));
+  };
   const modeSelect = settings.querySelector('#musicyNetworkMode');
   const modeDescription = settings.querySelector('#musicyNetworkDescription');
   const artwork = settings.querySelector('#musicyOnlineArtwork');

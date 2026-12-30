@@ -31,6 +31,9 @@ try {
 } catch {}
 
 export function networkMode() { return mode; }
+export function playbackNetworkAvailable() {
+  return mode !== 'offline' && globalThis.navigator?.onLine !== false;
+}
 export function limitedDownloadNetwork() {
   return mode === 'saver' || network.metered !== false || !['wifi', 'other'].includes(network.transport)
     || network.saveData === true || globalThis.navigator?.connection?.saveData === true;

@@ -10,7 +10,7 @@ import { makeId } from './ids.js';
 import { translate } from './interface-preferences.js';
 import { renderMobileHome } from './mobile-home.js';
 import { bindMobilePlayer } from './mobile-player.js';
-import { resolveRecording, resolveTransitionStream } from './offline-audio.js';
+import { prepareRecordingCandidate, resolveRecording, resolveTransitionStream } from './offline-audio.js';
 import { installNetworkPolicy, networkMode } from './network-policy.js';
 import { createLibraryView } from './library-view.js';
 import { bindLibraryTools } from './library-tools.js';
@@ -75,6 +75,7 @@ const player = new Playback({
   sleepSetting: () => sleepTimer.getSetting(),
   sleepHandoff: () => sleepTimer.clear(),
   loadTrack: resolveRecording,
+  loadRecordingCandidate: prepareRecordingCandidate,
   loadTransitionStream: resolveTransitionStream
 });
 

@@ -3,12 +3,13 @@ import { withTimeout } from './abort.js';
 import { catalogStore } from './catalog-store.js';
 import { isAlbumatyTrack } from './catalog.js';
 import { getLoadedLocalCatalog, loadLocalCatalog } from './local-catalog.js';
-import { limitedDownloadNetwork, networkMode, onlineTransitionAllowed } from './network-policy.js';
+import { limitedDownloadNetwork, networkMode, onlineTransitionAllowed, playbackNetworkAvailable } from './network-policy.js';
 import { selectPlaybackSource } from './playback-source.js';
 import { durationMatches, recordingFileKey, recordingFileMatchKey, recordingVersion } from './recording-match.js';
 import { recordingMatchKey } from './search-keys.js';
-import { authorizedDownload, authorizedTransitionStream } from './recording-audio.js';
+import { authorizedDownload, authorizedTransitionStream, takePlaybackRetry, waitForRecordingRetry } from './recording-audio.js';
 import { setInterfaceMessage, translate } from './interface-preferences.js';
+import { privateHistoryEnabled, privateHistoryRevision } from './storage.js';
 
 const supported = 'audio/*,.mp3,.m4a,.aac,.ogg,.opus,.flac,.wav';
 const maxBytes = 60 * 1024 * 1024;
@@ -77,13 +78,40 @@ export async function resolveRecording(track, signal, options) {
     mode: networkMode(), readLibrary: () => catalogStore.deviceLibrary(),
     readFile: id => catalogStore.file(id), readSaved: catalogStore.savedFile,
     matchingSavedFiles: catalogStore.matchingSavedFiles, readCatalog: loadLocalCatalog, getLoadedCatalog: getLoadedLocalCatalog,
-    candidates: (track, indexed, artist, signal) => candidates(track, indexed, artist, signal, options?.diagnostics),
+    candidates: (track, indexed, artist, signal, retryBudget) =>
+      candidates(track, indexed, artist, signal, { ...options, retryBudget }),
     readTemporary: catalogStore.temporaryFile, removeTemporary: catalogStore.removeTemporaryAudio,
     touchTemporary: catalogStore.touchSmartAudio, online: () => networkMode() !== 'offline'
   }, options);
 }
 
-async function* candidates(track, indexed, artist, signal, diagnostics) {
+const transientLookupStatuses = new Set([502, 503, 504]);
+const NEXT_CANDIDATE_TTL = 60_000;
+
+function nextCandidateKey(track, quality) {
+  return JSON.stringify([track.uid, track.chartOrigin?.id, track.chartOrigin?.index, track.id,
+    recordingFileMatchKey(track), recordingVersion(track), Number(track.duration), track.album, quality]);
+}
+
+export async function prepareRecordingCandidate(track, signal) {
+  if (track.sourceType === 'device' || /^yt-[\w-]{11}$/.test(track.id) || privateHistoryEnabled() || !onlineTransitionAllowed()) return;
+  const quality = localStorage.getItem('alpha-quality') || 'normal';
+  const history = privateHistoryRevision();
+  const key = nextCandidateKey(track, quality);
+  const catalog = getLoadedLocalCatalog();
+  for await (const source of candidates(track, catalog?.recording(track.id), catalog?.artist(track.artistId),
+    signal, { adaptiveAndroid: true, metadataOnly: true, history })) {
+    signal.throwIfAborted();
+    if (source?.duration > 0 && onlineTransitionAllowed() && !privateHistoryEnabled()
+        && history === privateHistoryRevision() && key === nextCandidateKey(track, localStorage.getItem('alpha-quality') || 'normal')) {
+      return { key, history, expiresAt: performance.now() + NEXT_CANDIDATE_TTL, source };
+    }
+    return;
+  }
+}
+
+async function* candidates(track, indexed, artist, signal, { diagnostics, retryBudget, timeoutSignal = withTimeout,
+  adaptiveAndroid = false, metadataOnly = false, preparedRecordingCandidate, history }) {
   const seen = new Set();
   const quality = localStorage.getItem('alpha-quality') || 'normal';
   const youtube = id => ({url:'/api/youtube-audio/'+id+'?quality='+quality,label:'YouTube Music'});
@@ -91,15 +119,30 @@ async function* candidates(track, indexed, artist, signal, diagnostics) {
   const titles = [track.title,...(indexed?.aliases || [])].filter(Boolean);
   const key = value => recordingMatchKey(value || '').replace(/[^\p{L}\p{N}]/gu,'');
   const match = row => titles.some(t=>key(t)===key(row.title)) && names.some(n=>key(n)===key(row.artist))
-    && recordingVersion(row)===recordingVersion(track);
+    && recordingVersion(row)===recordingVersion(track)
+    && (!(retryBudget || metadataOnly) || !(track.duration > 0 && Number(row.duration) > 0)
+      || durationMatches(Number(track.duration), Number(row.duration)));
   const fresh = source => source.url && !seen.has(source.url) && seen.add(source.url);
+  const eligible = (source, row) => {
+    if (!fresh(source)) return;
+    if (metadataOnly) return { url: source.url, label: source.label,
+      duration: match(row) ? Number(row.duration) : NaN };
+    return source;
+  };
   if (recordingVersion(track).includes('preview')) return;
-  if (/^yt-[\w-]{11}$/.test(track.id)) {
-    const primary = youtube(track.id.slice(3));
-    seen.add(primary.url);
-    yield primary;
+  if (adaptiveAndroid && preparedRecordingCandidate && onlineTransitionAllowed() && !privateHistoryEnabled()
+      && preparedRecordingCandidate.history === privateHistoryRevision()
+      && preparedRecordingCandidate.expiresAt > performance.now()
+      && preparedRecordingCandidate.key === nextCandidateKey(track, quality)
+      && fresh(preparedRecordingCandidate.source)) {
+    diagnostics?.record('lookup', { phase: 'prepared-metadata', reason: 'results' });
+    yield { ...preparedRecordingCandidate.source, prepared: true };
   }
-  async function json(path) {
+  if (/^yt-[\w-]{11}$/.test(track.id)) {
+    const primary = eligible(youtube(track.id.slice(3)), track);
+    if (primary) yield primary;
+  }
+  async function legacyJson(path) {
     try {
       const r = await fetch(path,{signal:withTimeout(signal, 8000)});
       diagnostics?.record('lookup', { status: r.status });
@@ -111,51 +154,96 @@ async function* candidates(track, indexed, artist, signal, diagnostics) {
       return null;
     }
   }
+  async function json(path, phase, rows) {
+    if (!adaptiveAndroid) return legacyJson(path);
+    while (playbackNetworkAvailable()) {
+      if (metadataOnly && (!onlineTransitionAllowed() || privateHistoryEnabled()
+          || history !== privateHistoryRevision() || quality !== (localStorage.getItem('alpha-quality') || 'normal'))) return null;
+      const started = performance.now();
+      let status;
+      let reason;
+      let transient = false;
+      signal.throwIfAborted();
+      const requestSignal = timeoutSignal(signal, 8000);
+      try {
+        const response = await fetch(path, { signal: requestSignal });
+        status = response.status;
+        if (response.ok) {
+          const value = status === 204 ? null : await response.json();
+          requestSignal.throwIfAborted();
+          diagnostics?.record('lookup', { phase, status, reason: rows(value) ? 'results' : 'empty',
+            durationMs: Math.round(performance.now() - started) });
+          return value;
+        }
+        reason = 'http';
+        transient = transientLookupStatuses.has(status);
+      } catch (error) {
+        signal.throwIfAborted();
+        const name = (requestSignal.aborted ? requestSignal.reason : error)?.name;
+        reason = name === 'TimeoutError' ? 'timeout'
+          : name === 'TypeError' || name === 'NetworkError' ? 'network' : 'invalid-response';
+        transient = reason === 'timeout' || reason === 'network';
+      }
+      diagnostics?.record('lookup-failed', { phase, status, reason,
+        durationMs: Math.round(performance.now() - started) });
+      const retry = transient && playbackNetworkAvailable() && takePlaybackRetry(retryBudget);
+      if (!retry) return null;
+      diagnostics?.record('retry', { phase, reason, status });
+      await waitForRecordingRetry(signal, typeof retry === 'number' ? retry : 300);
+    }
+    signal.throwIfAborted();
+    return null;
+  }
   const query = new URLSearchParams({q:track.artist+' '+track.title});
-  const found = await json('/api/global/search?'+query);
+  const found = await json('/api/global/search?'+query, 'global-search',
+    value => value?.songs?.tracks?.length);
   const rows = (found?.songs?.tracks || []).filter(match);
   rows.sort((a,b)=>Number(b.album===track.album)-Number(a.album===track.album));
   for (const row of rows) {
-    const source = youtube(row.videoId);
-    if (fresh(source)) yield source;
+    const source = eligible(youtube(row.videoId), metadataOnly && !/^[\w-]{11}$/.test(row.videoId) ? {} : row);
+    if (source) yield source;
   }
   for (const provider of ['audius','regional','soundcloud']) {
     signal.throwIfAborted();
     if (provider==='audius' && track.sourceType==='audius' && track.playable!==false) {
-      const source={url:'https://api.audius.co/v1/tracks/'+track.id.slice(3)+'/stream',label:'Audius',downloadable:false};
-      if (fresh(source)) yield source;
+      const source = eligible({url:'https://api.audius.co/v1/tracks/'+track.id.slice(3)+'/stream',label:'Audius',downloadable:false}, track);
+      if (source) yield source;
     }
     if (provider==='regional' && (isAlbumatyTrack(track) || /\p{Script=Arabic}/u.test(names.join(' ')))) {
       const ids = isAlbumatyTrack(track) ? [track.id.slice(9)] :
-        ((await json('/api/albumaty/search?'+query))?.tracks || [])
+        ((await json('/api/albumaty/search?'+query, 'regional-search', value => value?.tracks?.length))?.tracks || [])
           .filter(row => titles.some(title => key(title) === key(row.title)))
           .slice(0,3).map(row => row.id);
       const regional = [];
       const matched = [];
       for (const id of ids) {
-        const data = await json('/api/albumaty/tracks/'+id);
+        const data = await json('/api/albumaty/tracks/'+id, 'regional-recording', Boolean);
         if (!data || (!isAlbumatyTrack(track) && !match(data))) continue;
         matched.push(id);
         const primary = data.url ? [{url:data.url,label:data.source || 'Albumaty'}] : [];
         for (const entry of primary) {
-          regional.push({...entry,url:'/api/audio-file?'+new URLSearchParams({id,url:entry.url})});
+          regional.push({ source: {...entry,url:'/api/audio-file?'+new URLSearchParams({id,url:entry.url})}, row: data });
         }
       }
-      regional.sort((a,b)=>Number(a.label==='Esm3')-Number(b.label==='Esm3'));
-      for (const source of regional) if (fresh(source)) yield source;
+      regional.sort((a,b)=>Number(a.source.label==='Esm3')-Number(b.source.label==='Esm3'));
+      for (const { source, row } of regional) {
+        const candidate = eligible(source, row);
+        if (candidate) yield candidate;
+      }
       for (const id of matched) {
-        const alternatives = await json('/api/albumaty/sources/'+id);
+        const alternatives = await json('/api/albumaty/sources/'+id, 'regional-sources', value => value?.length);
         for (const entry of alternatives || []) {
           if (entry.label !== 'Esm3') continue;
-          const source = {...entry,url:'/api/audio-file?'+new URLSearchParams({id,url:entry.url})};
-          if (fresh(source)) yield source;
+          const source = eligible({...entry,url:'/api/audio-file?'+new URLSearchParams({id,url:entry.url})}, entry);
+          if (source) yield source;
         }
       }
       continue;
     }
     const params = new URLSearchParams({provider:provider==='regional'?'jamendo':provider,title:track.title,artist:track.artist});
-    for (const row of await json('/api/candidates?'+params) || []) {
-      if (match(row) && fresh(row)) yield row;
+    for (const row of await json('/api/candidates?'+params, 'provider-'+provider, value => value?.length) || []) {
+      const source = match(row) && eligible(row, row);
+      if (source) yield source;
     }
   }
 }

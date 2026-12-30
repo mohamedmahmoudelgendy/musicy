@@ -1,6 +1,7 @@
 import { waitForAbortable, withTimeout } from './abort.js';
 import { cachedListeningAudio, removeListeningCache } from './listening-cache.js';
-import { networkMode } from './network-policy.js';
+import { networkMode, playbackNetworkAvailable } from './network-policy.js';
+import { durationMatches } from './recording-match.js';
 import { SMART_PERMISSION } from './smart-cache.js';
 
 
@@ -28,13 +29,22 @@ function transientAudioError(error) {
   return error?.code === 2 || error?.name === 'TimeoutError' || error?.name === 'NetworkError';
 }
 
-function retryRecordingSource(details, error) {
-  if (!details.retryBudget?.available || !transientAudioError(error)) return false;
-  details.retryBudget.available = false;
+export function takePlaybackRetry(budget) {
+  if (budget?.delays) return budget.delays.shift();
+  if (!budget?.available) return false;
+  budget.available = false;
   return true;
 }
 
-function waitForRecordingRetry(signal, delay = 200) {
+function retryRecordingSource(details, source, error) {
+  if (!transientAudioError(error) || details.retriedSources?.has(source.url)) return false;
+  const retry = takePlaybackRetry(details.retryBudget);
+  if (!retry) return false;
+  (details.retriedSources ??= new Set()).add(source.url);
+  return typeof retry === 'number' ? retry : details.retryDelayMs ?? 200;
+}
+
+export function waitForRecordingRetry(signal, delay = 200) {
   return new Promise((resolve, reject) => {
     const abort = () => {
       clearTimeout(timer);
@@ -50,12 +60,13 @@ function waitForRecordingRetry(signal, delay = 200) {
 }
 
 export async function chooseRecordingAudio(audio, details, signal,
-  { timeoutSignal = withTimeout, metadataTimeout = 22000, diagnostics } = {}) {
+  { timeoutSignal = withTimeout, metadataTimeout = 22000, diagnostics, adaptiveAndroid = false } = {}) {
   let lastError;
+  const online = () => adaptiveAndroid ? playbackNetworkAvailable() : networkMode() !== 'offline';
   const iterator = details.iterator ||= (details.sources[Symbol.asyncIterator]?.() || details.sources[Symbol.iterator]());
   while (true) {
     signal.throwIfAborted();
-    if (networkMode() === 'offline' && !details.local) break;
+    if (!online() && !details.local) break;
     const pending = details.pendingSource;
     if (!pending && details.tried?.size >= details.maxSources) break;
     details.pendingSource = undefined;
@@ -71,8 +82,9 @@ export async function chooseRecordingAudio(audio, details, signal,
     signal.throwIfAborted();
     const cached = pending ? undefined : cachedListeningAudio(source.url);
     for (const blob of cached ? [cached, undefined] : [undefined]) {
-      if (!blob && networkMode() === 'offline' && !details.local) break;
+      if (!blob && !online() && !details.local) break;
       let objectUrl;
+      const started = performance.now();
       try {
         audio.preload = 'metadata';
         if (blob?.size) objectUrl = URL.createObjectURL(blob);
@@ -81,8 +93,8 @@ export async function chooseRecordingAudio(audio, details, signal,
         audio.src = objectUrl || diagnostics?.sourceUrl(source.url) || source.url;
         audio.load();
         const duration = await metadata(audio, timeoutSignal(signal, metadataTimeout));
-        if (duration > 0) {
-          diagnostics?.record('metadata');
+        if (duration > 0 && (!source.prepared || durationMatches(source.duration, duration))) {
+          diagnostics?.record('metadata', adaptiveAndroid ? { durationMs: Math.round(performance.now() - started) } : undefined);
           const selected = { ...source, objectUrl, cachedBlob: blob };
           objectUrl = undefined;
           return selected;
@@ -91,12 +103,14 @@ export async function chooseRecordingAudio(audio, details, signal,
         signal.throwIfAborted();
         if (error?.name === 'NotAllowedError' || error?.name === 'AbortError' || error?.code === 1) throw error;
         lastError = error;
-        if (!blob && retryRecordingSource(details, error)) {
+        const retry = !blob && retryRecordingSource(details, source, error);
+        if (retry !== false) {
           details.pendingSource = source;
-          details.retryDelay = details.retryDelayMs ?? 200;
+          details.retryDelay = retry;
           diagnostics?.record('retry', { phase: 'metadata' });
         }
-        diagnostics?.record('metadata-failed', { code: audio.error?.code || 0,
+        diagnostics?.record('metadata-failed', {
+          ...(adaptiveAndroid && { durationMs: Math.round(performance.now() - started) }), code: audio.error?.code || 0,
           timedOut: error?.name === 'TimeoutError' });
       } finally {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -115,9 +129,12 @@ export function recoverRecordingSource(details, source, error) {
   if (source.cachedBlob) {
     removeListeningCache(source.url, source.cachedBlob);
     details.pendingSource = source;
-  } else if (retryRecordingSource(details, error)) {
-    details.pendingSource = source;
-    details.retryDelay = details.retryDelayMs ?? 200;
+  } else {
+    const retry = retryRecordingSource(details, source, error);
+    if (retry !== false) {
+      details.pendingSource = source;
+      details.retryDelay = retry;
+    }
   }
   return details;
 }
