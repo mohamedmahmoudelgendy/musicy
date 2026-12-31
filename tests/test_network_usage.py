@@ -42,6 +42,20 @@ class CategoryTransferTest(TestCase):
         for url in ('http://[::1]/', 'http://[::ffff:7f00:1]/', 'http://private.localhost/', 'file:///sample'):
             self.assertFalse(network_usage.external_response(url))
 
+    def test_partial_audio_progress_is_visible_and_close_does_not_count_it_twice(self):
+        with patch('network_usage.external_response', return_value=True):
+            def total():
+                return network_usage.snapshot()['bytes'].get('audio', 0)
+            before = total()
+            with network_usage.stream('audio', self.url) as response:
+                response.raw.read(10)
+                network_usage.observe_response('audio', response)
+                self.assertEqual(total() - before, 10)
+                network_usage.observe_response('audio', response)
+                self.assertEqual(total() - before, 10)
+                response.raw.read()
+            self.assertEqual(total() - before, len(ENCODED))
+
     def test_observed_body_uses_encoded_count_and_private_requests_do_not_contribute(self):
         with patch('network_usage.external_response', return_value=True):
             before = network_usage.snapshot()['bytes'].get('metadata', 0)

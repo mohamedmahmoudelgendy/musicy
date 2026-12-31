@@ -57,7 +57,7 @@ function paintRow(row, active, snapshot) {
     chartButton.setAttribute('aria-label', label + ': ' + (row.dataset.trackTitle || ''));
     if (chartButton.dataset.playing !== String(playing)) {
       chartButton.dataset.playing = String(playing);
-      chartButton.replaceChildren(icon(playing ? 'pause' : 'play'));
+      chartButton.replaceChildren(icon(playing ? 'pause' : 'play', { filled: true }));
     }
     const unavailable = playing && row.querySelector('.chart-row-status');
     if (unavailable?.textContent) {

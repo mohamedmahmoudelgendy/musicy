@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alpha-music-v19-preview.18';
+const CACHE_NAME = 'alpha-music-v19-preview.24';
 
 const APP_SHELL = [
   './',

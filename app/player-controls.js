@@ -51,7 +51,11 @@ export function createListShuffleButton(player, getTracks, { isLoading } = {}) {
 }
 
 export function updateVolumeUI() {
-  els.volumeSlider.value = String(state.volume);
+  const level = state.muted ? 0 : state.volume;
+  els.volumeSlider.value = String(level);
+  els.volumeSlider.setAttribute('aria-valuetext', Math.round(level * 100) + '%');
+  document.getElementById('volumeDownBtn').disabled = level === 0;
+  document.getElementById('volumeUpBtn').disabled = level === 1;
   updateRangeFill(els.volumeSlider);
   els.volIconHigh.hidden = state.muted || state.volume === 0;
   els.volIconMute.hidden = !els.volIconHigh.hidden;
@@ -149,7 +153,7 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
   });
 
   els.seekSlider.addEventListener('input', () => {
-    player.cancelTransition();
+    player.beginSeek();
     isSeeking = true;
     updateRangeFill(els.seekSlider);
     els.currentTimeLabel.textContent = formatTime(Number(els.seekSlider.value));
@@ -164,17 +168,25 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
     player.notifyPlaybackState('seek');
   });
 
-  els.volumeSlider.addEventListener('input', () => {
-    state.volume = Number(els.volumeSlider.value);
-    state.muted = state.volume === 0;
+  function changeVolume(value) {
+    const level = Math.min(1, Math.max(0, Math.round(value * 100) / 100));
+    // Keep the last nonzero level so unmuting from zero restores audible sound.
+    if (level > 0) state.volume = level;
+    state.muted = level === 0;
     player.updatePlaybackVolume();
     updateVolumeUI();
-    persist();
-  });
+  }
+  // Saving the queue and library on each pointer move can stall a drag.
+  els.volumeSlider.addEventListener('input', () => changeVolume(Number(els.volumeSlider.value)));
+  els.volumeSlider.addEventListener('change', () => persist());
+  for (const [id, step] of [['volumeDownBtn', -0.05], ['volumeUpBtn', 0.05]]) {
+    document.getElementById(id).addEventListener('click', () => {
+      changeVolume((state.muted ? 0 : state.volume) + step);
+      persist();
+    });
+  }
   els.muteBtn.addEventListener('click', () => {
-    state.muted = !state.muted;
-    player.updatePlaybackVolume();
-    updateVolumeUI();
+    changeVolume(state.muted || state.volume === 0 ? state.volume || 0.85 : 0);
     persist();
   });
 

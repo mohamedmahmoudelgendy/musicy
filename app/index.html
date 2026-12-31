@@ -320,7 +320,13 @@
       <label><input type="checkbox" id="musicySmartOffline" aria-describedby="smartOfflineDescription" /> <span data-message="Smart saving for frequently played songs">Smart saving for frequently played songs</span></label>
       <p id="smartOfflineDescription" class="modal-sub" data-message="Temporarily saves eligible recordings during playback and may use Wi-Fi data.">Temporarily saves eligible recordings during playback and may use Wi-Fi data.</p>
       <label><input type="checkbox" id="musicySmoothTransitions" aria-describedby="smoothTransitionsDescription" /> <span data-message="Smooth transitions between songs">Smooth transitions between songs</span></label>
-      <p id="smoothTransitionsDescription" class="modal-sub" data-message="Overlap is available for recordings on this device and eligible online recordings on an unmetered connection.">Overlap is available for recordings on this device and eligible online recordings on an unmetered connection.</p>
+      <label class="alpha-quality"><span data-message="Start transition (seconds before end)">Start transition (seconds before end)</span>
+        <select id="musicySmoothSeconds" aria-describedby="smoothTransitionsDescription" disabled></select>
+      </label>
+      <label class="alpha-quality"><span data-message="Fade duration (seconds)">Fade duration (seconds)</span>
+        <select id="musicyFadeSeconds" aria-describedby="smoothTransitionsDescription" disabled></select>
+      </label>
+      <p id="smoothTransitionsDescription" class="modal-sub" data-message="When the fade ends, only the next song plays. Keep Musicy visible. Online transitions require Normal mode and a supported connection.">When the fade ends, only the next song plays. Keep Musicy visible. Online transitions require Normal mode and a supported connection.</p>
       <section id="androidUpdates" class="cache-settings" aria-labelledby="androidUpdateTitle" hidden>
         <h3 id="androidUpdateTitle" data-message="App updates">App updates</h3>
         <p id="androidInstalledVersion"></p>

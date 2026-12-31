@@ -202,17 +202,10 @@
 :root .source-badge{font-size:10px!important;font-family:var(--font-sans)!important;letter-spacing:.015em!important;border-radius:7px!important}
 :root .source-badge::part(base){border-radius:7px!important;color:var(--text-muted)!important;background:var(--ui-card2)!important;border:1px solid var(--ui-line)!important;font-size:10px!important;font-family
 :var(--font-sans)!important;line-height:1.2!important;padding:2px 5px!important}
-:root :is(.track-row,.chart-metadata-row):hover{background:var(--bg-hover)!important;border-color:var(--border-strong)!important}
-:root :is(.track-row,.chart-metadata-row):active{background:var(--ui-current)!important}
-:root :is(.track-row,.chart-metadata-row):is(.playing,.playback-current,.active){background:var(--ui-current)!important;border-color:#FF5364!important;border-inline-start:4px solid #FF5364!important;box-shadow:0 0 0 1px rgb(255 83 100 / 12%)!important}
+:root .track-row:hover{background:var(--bg-hover)!important;border-color:var(--border-strong)!important}
+:root .track-row:active{background:var(--ui-current)!important}
+:root .track-row:is(.playing,.playback-current,.active){background:var(--ui-current)!important;border-color:#FF5364!important;border-inline-start:4px solid #FF5364!important;box-shadow:0 0 0 1px rgb(255 83 100 / 12%)!important}
 :root .track-row.playing .row-play-btn,:root .track-row.playback-current .row-play-btn{background:#FF5364!important;color:#160F14!important;border-color:#FF5364!important}
-:root .chart-metadata-row{display:grid!important;grid-template-columns:21px 44px minmax(0,1fr) 38px 38px!important;align-items:center!important;gap:7px!important;padding:9px 7px!important;min-height:66px!important;background:var(--ui-card)!important;border:1px solid var(--ui-line)!important;border-radius:13px!important;margin:0!important}
-:root .chart-rank{font-size:12px!important;color:var(--text-muted)!important;font-weight:700!important;font-variant-numeric:tabular-nums}
-:root .chart-row-cover{width:44px!important;height:44px!important;border-radius:8px!important;overflow:hidden!important}
-:root .chart-track-info strong{font-size:14px!important;font-weight:740!important;line-height:1.35!important;color:var(--text-main)!important}
-:root .chart-track-info small{font-size:11px!important;color:var(--text-muted)!important;line-height:1.36!important}
-:root .chart-track-info .chart-track-source:not([hidden]){display:inline-block!important;font-size:10px!important;padding:2px 5px!important;background:var(--ui-card2)!important;border:1px solid var(--ui-line)!important;border-radius:6px!important;margin-top:3px}
-:root .chart-metadata-row .chart-row-action{width:38px!important;min-width:38px!important;height:40px!important;border-radius:10px!important}
 /* Mobile queue */
 #viewMobileQueue {
   gap: 0;
@@ -246,6 +239,7 @@
   overflow: visible;
 }
 
+:root .playlist-item,
 #mobileQueueList .queue-item,
 .queue-drag-preview.queue-item-mobile {
   border-color: var(--ui-line);
@@ -253,16 +247,19 @@
   background: var(--ui-card);
 }
 
+:root .playlist-item:is(.playing, .playback-current),
 #mobileQueueList .queue-item:is(.active, .playback-current),
 .queue-drag-preview.queue-item-mobile:is(.active, .playback-current) {
   border-color: var(--accent);
   background: var(--ui-current);
 }
 
+:root .playlist-item:is(.playing, .playback-current),
 #mobileQueueList .queue-item:is(.active, .playback-current) {
   box-shadow: none;
 }
 
+:root .playlist-item .queue-title,
 #mobileQueueList .queue-title {
   font-weight: 740;
 }
@@ -364,7 +361,6 @@
 :root .track-row{grid-template-columns:40px 46px minmax(0,1fr) auto!important}
 :root .track-row .row-play-btn{width:40px!important;height:40px!important}
 :root .track-row .row-actions .icon-btn{width:44px!important;height:42px!important;min-height:42px!important;min-width:44px!important}
-:root .chart-track-info .chart-track-source:not([hidden]){width:fit-content!important;max-width:100%!important}
 :root .chart-status-bar{display:flex!important;flex-wrap:nowrap!important}
 :root .chart-status-bar p{flex:1!important}
 :root .chart-status-bar .btn{flex:none!important}
@@ -372,7 +368,7 @@
 
 
 :root :is(.track-list,.chart-metadata-list){grid-template-columns:minmax(0,1fr)!important;min-width:0!important;width:100%!important;max-width:100%!important}
-:root :is(.track-row,.chart-metadata-row,.search-collection){min-width:0!important;max-width:100%!important;box-sizing:border-box!important}
+:root :is(.track-row,.song-card,.search-collection){min-width:0!important;max-width:100%!important;box-sizing:border-box!important}
 :root #searchResultsList > *{min-width:0!important;max-width:100%!important}
 :root #searchResultsList .search-collection{display:flex!important;flex-wrap:wrap!important;gap:7px!important;align-items:center!important;text-align:start!important;width:100%!important;min-width:0!important;white-space:normal!important}
 :root #searchResultsList .search-collection .collection-thumbnail{flex:0 0 44px!important;width:44px!important;height:44px!important}

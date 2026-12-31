@@ -264,7 +264,7 @@ with sync_playwright() as p:
   assert feature.locator('.alpha-mix-cta').is_visible()
   assert not page.locator('#alphaMixes [data-mix-kind=recent] .alpha-mix-cta').count()
   feature.click()
-  assert page.locator('#viewMix').is_visible() and page.locator('#mixTracks .track-row').count()==4
+  assert page.locator('#viewMix').is_visible() and page.locator('#mixTracks .song-card').count()==4
   assert page.locator('#mobNavHome').get_attribute('aria-current')=='page'
   screen('mix')
   page.locator('#mixBack').click()

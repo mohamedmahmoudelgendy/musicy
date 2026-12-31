@@ -196,8 +196,13 @@
   min-width: 0;
 }
 
+.volume-step.icon-btn {
+  display: none;
+}
+
 .volume-slider {
   width: 90px;
+  touch-action: none;
 }
 
 .seek-slider::-webkit-slider-thumb,

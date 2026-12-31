@@ -1,4 +1,4 @@
-import { playbackPreference, setPlaybackPreference } from './playback-preferences.js';
+import { fadeSeconds, overlapOptions, overlapSeconds, playbackPreference, setFadeSeconds, setOverlapSeconds, setPlaybackPreference } from './playback-preferences.js';
 import { catalogStore } from './catalog-store.js';
 import { bindAndroidUpdates } from './android-updates.js';
 import { collectionHistoryItems, removeCollection } from './collection-history.js';
@@ -22,6 +22,27 @@ export function bindPreferences(options) {
       if (!setPlaybackPreference(preference, control.checked)) control.checked = playbackPreference(preference);
     };
   }
+  const overlap = settings.querySelector('#musicySmoothSeconds');
+  const smooth = settings.querySelector('#musicySmoothTransitions');
+  const fade = settings.querySelector('#musicyFadeSeconds');
+  const option = seconds => new Option(String(seconds), String(seconds));
+  overlap.replaceChildren(...overlapOptions.map(option));
+  const syncOverlap = () => {
+    const windowSeconds = overlapSeconds();
+    overlap.value = String(windowSeconds);
+    fade.replaceChildren(...overlapOptions.slice(0, windowSeconds).map(option));
+    fade.value = String(fadeSeconds());
+    overlap.disabled = fade.disabled = !smooth.checked;
+  };
+  smooth.addEventListener('change', syncOverlap);
+  overlap.onchange = () => {
+    setOverlapSeconds(Number(overlap.value));
+    syncOverlap();
+  };
+  fade.onchange = () => {
+    if (!setFadeSeconds(Number(fade.value))) syncOverlap();
+  };
+  syncOverlap();
   const quality = document.querySelector('#alphaQuality');
   quality.value = localStorage.getItem('alpha-quality') || 'normal';
   quality.onchange = () => {

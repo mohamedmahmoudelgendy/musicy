@@ -75,7 +75,8 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum, se
     renderSearchResults();
   }, (phrase) => phrase ? state.playlists.filter((playlist) => searchKey(playlist.name).includes(phrase)).length : 0);
   const buildSearchTrackRow = createSearchTrackRow({
-    buildTrackRow, openCollection: chooseCollection, getCatalog: session.catalog,
+    buildTrackRow: (track, options) => buildTrackRow(track, { ...options, collectionCard: Boolean(selection) }),
+    openCollection: chooseCollection, getCatalog: session.catalog,
     onChoose(track) {
       if (searchTerm && !selection && isCatalogTrack(track)) searchHistory.select('track', track);
     }

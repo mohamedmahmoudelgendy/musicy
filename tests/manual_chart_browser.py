@@ -139,6 +139,10 @@ with sync_playwright() as p:
     page.locator('button[data-chart-id="trending-now"]').click()
     rows=page.locator('#chartRows .chart-metadata-row')
     assert rows.count()==4
+    assert rows.first.locator('.queue-item-actions > button:visible').count() == 4
+    assert rows.first.locator('[data-chart-play]').bounding_box()['width'] == 44
+    assert rows.first.locator('.queue-artwork').bounding_box()['width'] == 40
+    assert rows.first.locator('.queue-item-actions').bounding_box()['y'] > rows.first.locator('.queue-title').bounding_box()['y']
     chart_back = page.locator('#chartBack')
     assert chart_back.get_attribute('aria-label') == 'Back to Home' and chart_back.inner_text() == ''
     assert chart_back.bounding_box()['width'] == 44 and chart_back.bounding_box()['height'] >= 44
@@ -149,6 +153,20 @@ with sync_playwright() as p:
     page.locator('button[data-chart-id="trending-now"]').click()
     assert page.locator('#chartPlayAll').is_enabled()
     assert rows.nth(3).locator('.track-more-btn').is_visible()
+    def card_style(card):
+        return card.evaluate('''card => {
+          const selectors = ['', '.queue-idx-btn', '.queue-artwork', '.queue-title', '.queue-artist',
+            '[data-track-like]', '[data-track-playlist]', '[data-queue-add]', '[data-queue-more]'];
+          return selectors.map(selector => {
+            const item = selector ? card.querySelector(selector) : card;
+            const style = getComputedStyle(item);
+            const bounds = item.getBoundingClientRect();
+            return [selector, style.backgroundColor, style.borderRadius, style.fontSize, style.fontWeight,
+              Math.round(bounds.height), Math.round(bounds.x - card.getBoundingClientRect().x),
+              Math.round(bounds.y - card.getBoundingClientRect().y)];
+          });
+        }''')
+
     def queue():
         return page.evaluate('fixture.state.queue.map(track => track.title)')
 
@@ -161,6 +179,21 @@ with sync_playwright() as p:
     page.locator('#chartAddAll').click()
     assert queue() == titles
     assert page.evaluate('fixture.files.length') == 0
+    chart_style = card_style(rows.nth(1))
+    rows.first.locator('[data-queue-more]').click()
+    menu = page.locator('#musicy-track-context-menu')
+    assert menu.get_by_role('menuitem').count() == 7
+    page.keyboard.press('Escape')
+    rows.first.locator('[data-track-playlist]').click()
+    page.locator('#closePlaylistPickerBtn').click()
+    rows.nth(1).locator('[data-queue-add]').click()
+    assert queue() == titles + [titles[1]]
+    assert page.evaluate('fixture.files.length') == 0
+    page.locator('#mobNavQueue').click()
+    queue_style = card_style(page.locator('#mobileQueueList .queue-item').nth(1))
+    assert chart_style == queue_style, (chart_style, queue_style)
+    page.locator('#mobNavHome').click()
+    page.locator('button[data-chart-id="trending-now"]').click()
 
     page.locator('#chartPlayAll').click()
     playing(0)
@@ -189,6 +222,20 @@ with sync_playwright() as p:
     assert page.locator('#playPauseBtn').get_attribute('aria-label') == 'Pause'
 
     page.locator('#mobilePlayerOpenBtn').click()
+    volume = page.locator('#volumeSlider')
+    page.locator('#volumeDownBtn').tap()
+    assert page.evaluate('fixture.audio.volume === 0.8 && fixture.state.volume === 0.8')
+    page.locator('#volumeUpBtn').tap()
+    assert page.evaluate('fixture.audio.volume === 0.85 && fixture.state.volume === 0.85')
+    bounds = volume.bounding_box()
+    assert bounds['height'] >= 40 and bounds['width'] > 100
+    page.touchscreen.tap(bounds['x'] + bounds['width'] * 0.3, bounds['y'] + bounds['height'] / 2)
+    assert page.evaluate('fixture.audio.volume === fixture.state.volume && fixture.audio.volume < 0.4')
+    page.locator('#muteBtn').tap()
+    assert volume.input_value() == '0' and page.evaluate('fixture.audio.muted')
+    page.locator('#muteBtn').tap()
+    assert float(volume.input_value()) == page.evaluate('fixture.audio.volume') > 0
+    assert page.evaluate('!fixture.audio.muted')
     page.locator('#playPauseBtn').click()
     page.wait_for_function("fixture.snapshots.at(-1)?.status === 'paused'")
     assert page.locator('#playPauseBtn').get_attribute('aria-label') == 'Play'
@@ -254,7 +301,20 @@ with sync_playwright() as p:
     library_tab.click()
     page.locator('#mobileLibraryGroups .mobile-library-row').filter(has_text=re.compile(r'^Fixture playlist')).click()
     playlist_play = page.locator('#playPlaylistBtn')
-    playlist_rows = page.locator('#playlistTracksList .track-row')
+    playlist_rows = page.locator('#playlistTracksList [data-playlist-occurrence]')
+    card = playlist_rows.first
+    assert card_style(card) == queue_style, (card_style(card), queue_style)
+    playlist_like = card.locator('[data-track-like]')
+    playlist_like.locator('.ui-icon').click()
+    assert playlist_like.get_attribute('aria-pressed') == 'true'
+    assert not queue() and not page.locator('#mobilePlayerDialog').is_visible()
+    playlist_like.locator('.ui-icon').click()
+    assert playlist_like.get_attribute('aria-pressed') == 'false'
+    assert not queue() and not page.locator('#mobilePlayerDialog').is_visible()
+    assert card.locator('.queue-item-actions > button:visible').count() == 4
+    assert card.locator('[data-playlist-play]').bounding_box()['width'] == 44
+    assert card.locator('.queue-artwork').bounding_box()['width'] == 40
+    assert card.locator('.queue-item-actions').bounding_box()['y'] > card.locator('.queue-title').bounding_box()['y']
     playlist_play.click()
     page.wait_for_function("fixture.snapshots.at(-1)?.playing && fixture.snapshots.at(-1)?.playlistOrigin?.id === 'fixture-playlist'")
     assert playlist_play.get_attribute('aria-label') == 'Pause playlist'
@@ -307,7 +367,19 @@ with sync_playwright() as p:
     page.locator('#openSettings').click()
     assert not page.locator('#musicySmartOffline').is_checked()
     assert not page.locator('#musicySmoothTransitions').is_checked()
+    duration = page.locator('#musicySmoothSeconds')
+    fade = page.locator('#musicyFadeSeconds')
+    assert duration.is_disabled() and duration.input_value() == '10'
+    assert fade.is_disabled() and fade.input_value() == '2'
     page.locator('#musicySmoothTransitions').check()
+    duration.select_option('15')
+    fade.select_option('3')
+    duration.select_option('1')
+    assert fade.input_value() == '1' and fade.locator('option').count() == 1
+    duration.select_option('15')
+    assert fade.input_value() == '3'
+    assert page.evaluate("localStorage.getItem('musicy-fade-seconds')") == '3'
+    assert page.evaluate("localStorage.getItem('musicy-smooth-seconds')") == '15'
     assert not page.locator('#musicySmartOffline').is_checked()
     page.get_by_role('button', name='Close settings').click()
     page.locator('#mobNavHome').click()
@@ -316,7 +388,7 @@ with sync_playwright() as p:
     playing(0)
     page.evaluate('fixture.audio.currentTime = 7')
     page.wait_for_function("fixture.snapshots.at(-1)?.playing && fixture.snapshots.at(-1)?.chartOrigin?.index === 1", timeout=10000)
-    assert page.evaluate('fixture.audio.currentTime > 4')
+    assert page.evaluate('2.9 <= fixture.audio.currentTime < 3.6')
     assert page.evaluate("fixture.audio.src.startsWith('blob:')")
     page.locator('#mobilePlayerOpenBtn').click()
     page.locator('#deckSaveOfflineBtn').click()
@@ -342,8 +414,14 @@ with sync_playwright() as p:
     page.locator('button[data-chart-id="trending-now"]').click()
     rows=page.locator('#chartRows .chart-metadata-row')
     rows.nth(1).wait_for()
+    like = rows.first.locator('[data-track-like]')
+    # Replacing the clicked SVG must not trigger the parent card's play handler.
+    for pressed in ('true', 'false'):
+        like.locator('.ui-icon').click()
+        assert like.get_attribute('aria-pressed') == pressed
+        assert not queue() and not page.locator('#mobilePlayerDialog').is_visible()
     assert not any('/api/youtube-audio/' in url or '/api/global/search?' in url for url in requests)
-    rows.nth(0).locator('[data-chart-play]').click()
+    rows.nth(0).locator('.queue-title').click()
     playing(0)
     assert page.evaluate('fixture.audio.src').endswith('/api/youtube-audio/'+direct['videoId']+'?quality=normal')
     assert page.evaluate('fixture.state.queue[0].recordingId')==direct['recordingId']
@@ -397,7 +475,7 @@ with sync_playwright() as p:
                 title: 'Fixture', local: true, blob: new Blob([body], {type:'audio/wav'})
             })''', [selection['recordingId'], body])
         page.locator('#mobNavQueue').click()
-        page.locator('#mobileQueueList [data-queue-play]').click()
+        page.locator(f'#mobileQueueList [data-queue-play="{selection["uid"]}"]').click()
         playing(0)
         assert page.evaluate('fixture.audio.currentTime >= 2')
         samples = page.evaluate('fixture.diagnostics')

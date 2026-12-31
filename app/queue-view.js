@@ -3,12 +3,10 @@ import { els } from './app-dom.js';
 import { state } from './app-state.js';
 import { isCatalogTrack } from './catalog.js';
 import { updateTrackPlayButton, updateTransportAvailability } from './player-view.js';
-import { metadataSources } from './search-metadata.js';
-import { appendSourceBadge, el } from './ui-elements.js';
-import { icon } from './vendor-ui.js';
+import { el } from './ui-elements.js';
 import { paintPlaybackIndicators } from './playback-indicator.js';
 import { bindQueueReorder, cancelQueueReorder } from './queue-reorder.js';
-import { addTrackArtwork } from './track-views.js';
+import { appendSongCard, songArtwork } from './track-views.js';
 
 const lists = [els.desktopQueueList, els.mobileQueueList];
 const reorderNotices = new WeakMap();
@@ -83,7 +81,6 @@ export function renderQueues(player, trackContextMenu, { libraryButtons, queueBu
       } : { getTitle, getActions: moreActions };
       trackContextMenu.attach(card, getTrack, menuOptions);
 
-      const top = el('div', 'queue-item-top');
       const play = el('button', 'queue-idx-btn icon-action');
       play.type = 'button';
       play.dataset.queuePlay = item.uid;
@@ -95,12 +92,7 @@ export function renderQueues(player, trackContextMenu, { libraryButtons, queueBu
         else player.loadAndPlayIndex(index, true);
       }));
 
-      const artwork = el('span', 'queue-artwork', icon('music'));
-      artwork.setAttribute('aria-hidden', 'true');
-      artwork.style.background = item.accent || 'var(--bg-elevated)';
-      addTrackArtwork(artwork, item);
-      const artImage = artwork.querySelector('img');
-      if (artImage) artImage.draggable = false;
+      const artwork = songArtwork(item);
       const cover = count > 1 ? el('button', 'queue-handle icon-action', artwork) : el('span', 'queue-handle', artwork);
       if (count > 1) {
         cover.type = 'button';
@@ -112,27 +104,11 @@ export function renderQueues(player, trackContextMenu, { libraryButtons, queueBu
         });
       }
 
-      const meta = el('div', 'queue-meta');
-      const title = el('div', 'queue-title', item.title);
-      title.dir = 'auto';
-      const sub = el('div', 'queue-sub');
-      const artist = el('span', 'queue-artist', item.artist);
-      artist.dir = 'auto';
-      sub.append(artist);
-      const sources = item.sourceType === 'device' ? [t('On Device')] : metadataSources(item);
-      sources.forEach(label => appendSourceBadge(sub, label));
-      meta.append(title, sub, el('small', 'playback-row-status'));
-
-      top.append(play, cover, meta);
-      const actions = el('div', 'queue-item-actions');
       const library = supported ? libraryButtons(item) : [];
       const addCopy = queueButton(item);
-      addCopy.dataset.queueAdd = '';
       addCopy.disabled = !supported || item.playable === false;
       const more = trackContextMenu.moreButton(getTrack, menuOptions);
-      more.dataset.queueMore = '';
-      actions.append(...library, addCopy, more);
-      card.append(top, actions);
+      appendSongCard(card, item, { play, cover, library, addCopy, more });
       container.append(card);
     });
   }

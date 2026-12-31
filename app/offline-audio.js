@@ -3,7 +3,7 @@ import { withTimeout } from './abort.js';
 import { catalogStore } from './catalog-store.js';
 import { isAlbumatyTrack } from './catalog.js';
 import { getLoadedLocalCatalog, loadLocalCatalog } from './local-catalog.js';
-import { limitedDownloadNetwork, networkMode, onlineTransitionAllowed, playbackNetworkAvailable } from './network-policy.js';
+import { limitedDownloadNetwork, mobileStandbyAllowed, networkMode, onlineTransitionAllowed, playbackNetworkAvailable } from './network-policy.js';
 import { selectPlaybackSource } from './playback-source.js';
 import { durationMatches, recordingFileKey, recordingFileMatchKey, recordingVersion } from './recording-match.js';
 import { recordingMatchKey } from './search-keys.js';
@@ -93,16 +93,29 @@ function nextCandidateKey(track, quality) {
     recordingFileMatchKey(track), recordingVersion(track), Number(track.duration), track.album, quality]);
 }
 
+function youtubeSource(id, quality) {
+  return { url: '/api/youtube-audio/' + id + '?quality=' + quality, label: 'YouTube Music' };
+}
+
 export async function prepareRecordingCandidate(track, signal) {
-  if (track.sourceType === 'device' || /^yt-[\w-]{11}$/.test(track.id) || privateHistoryEnabled() || !onlineTransitionAllowed()) return;
+  if (track.sourceType === 'device' || privateHistoryEnabled()) return;
+  signal.throwIfAborted();
+  const direct = /^yt-[\w-]{11}$/.test(track.id);
   const quality = localStorage.getItem('alpha-quality') || 'normal';
   const history = privateHistoryRevision();
   const key = nextCandidateKey(track, quality);
+  if (!onlineTransitionAllowed()) {
+    if (!direct || !mobileStandbyAllowed() || recordingVersion(track).includes('preview')) return;
+    return { key, history, mobile: true, expiresAt: performance.now() + NEXT_CANDIDATE_TTL,
+      source: { ...youtubeSource(track.id.slice(3), quality), duration: Number(track.duration) } };
+  }
   const catalog = getLoadedLocalCatalog();
   for await (const source of candidates(track, catalog?.recording(track.id), catalog?.artist(track.artistId),
     signal, { adaptiveAndroid: true, metadataOnly: true, history })) {
     signal.throwIfAborted();
-    if (source?.duration > 0 && onlineTransitionAllowed() && !privateHistoryEnabled()
+    // Some playlist entries have the exact video ID but no listed duration.
+    // Only that direct identity may rely on the decoder's duration alone.
+    if ((source?.duration > 0 || direct) && onlineTransitionAllowed() && !privateHistoryEnabled()
         && history === privateHistoryRevision() && key === nextCandidateKey(track, localStorage.getItem('alpha-quality') || 'normal')) {
       return { key, history, expiresAt: performance.now() + NEXT_CANDIDATE_TTL, source };
     }
@@ -114,7 +127,7 @@ async function* candidates(track, indexed, artist, signal, { diagnostics, retryB
   adaptiveAndroid = false, metadataOnly = false, preparedRecordingCandidate, history }) {
   const seen = new Set();
   const quality = localStorage.getItem('alpha-quality') || 'normal';
-  const youtube = id => ({url:'/api/youtube-audio/'+id+'?quality='+quality,label:'YouTube Music'});
+  const youtube = id => youtubeSource(id, quality);
   const names = [track.artist,artist?.title,...(artist?.aliases || [])].filter(Boolean);
   const titles = [track.title,...(indexed?.aliases || [])].filter(Boolean);
   const key = value => recordingMatchKey(value || '').replace(/[^\p{L}\p{N}]/gu,'');
@@ -136,7 +149,7 @@ async function* candidates(track, indexed, artist, signal, { diagnostics, retryB
       && preparedRecordingCandidate.key === nextCandidateKey(track, quality)
       && fresh(preparedRecordingCandidate.source)) {
     diagnostics?.record('lookup', { phase: 'prepared-metadata', reason: 'results' });
-    yield { ...preparedRecordingCandidate.source, prepared: true };
+    yield { ...preparedRecordingCandidate.source, prepared: preparedRecordingCandidate.source.duration > 0 };
   }
   if (/^yt-[\w-]{11}$/.test(track.id)) {
     const primary = eligible(youtube(track.id.slice(3)), track);

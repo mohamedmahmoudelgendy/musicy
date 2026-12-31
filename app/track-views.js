@@ -20,6 +20,51 @@ export function addTrackArtwork(container, track) {
   appendArtwork(container, track.artworkUrl || albumatyArtworkUrl(track.id));
 }
 
+export function isTrackBodyClick(event) {
+  // A button can replace its icon before the click bubbles up to the row.
+  // The original event path still contains the button after that change.
+  return !event.composedPath().some(node => node.matches?.('button, a'));
+}
+
+export function songArtwork(track) {
+  const artwork = el('span', 'queue-artwork', icon('music'));
+  artwork.setAttribute('aria-hidden', 'true');
+  artwork.style.background = track.accent || 'var(--bg-elevated)';
+  addTrackArtwork(artwork, track);
+  const image = artwork.querySelector('img');
+  if (image) image.draggable = false;
+  return artwork;
+}
+
+export function appendSongCard(card, track, { play, cover, library, addCopy, more, artistLink, renderCredits }) {
+  card.classList.add('song-card');
+  const top = el('div', 'queue-item-top');
+  const meta = el('div', 'queue-meta');
+  const title = el('div', 'queue-title', track.title);
+  title.dir = 'auto';
+  const sub = el('div', 'queue-sub');
+  if (renderCredits) renderCredits(sub, cover.querySelector('.queue-artwork'));
+  else {
+    const artist = el(artistLink ? 'button' : 'span', 'queue-artist', track.artist || translate('Unknown artist'));
+    artist.dir = 'auto';
+    if (artistLink) {
+      artist.type = 'button';
+      artist.classList.add('track-credit-link');
+      artist.onclick = () => document.dispatchEvent(new CustomEvent('alpha-artist', { detail: track }));
+    }
+    sub.append(artist);
+    const sources = track.sourceType === 'device' ? [translate('On Device')] : metadataSources(track);
+    sources.forEach(label => appendSourceBadge(sub, label));
+  }
+  meta.append(title, sub, el('small', 'playback-row-status'));
+  top.append(play, cover, meta);
+  const actions = el('div', 'queue-item-actions');
+  addCopy.dataset.queueAdd = '';
+  more.dataset.queueMore = '';
+  actions.append(...library, addCopy, more);
+  card.append(top, actions);
+}
+
 export function createTrackViews({ player, toggleLike, openPlaylistPicker, trackContextMenu }) {
   function isTrackPlaying(track) {
     return state.queue[state.currentIndex]?.id === track.id && !els.audioEl.paused && !els.audioEl.ended;
@@ -49,7 +94,7 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
     if (track.playable !== false) updateTrackPlayButton(button, playlistOrigin
       ? isCurrent() && player.snapshot.playing : isTrackPlaying(track));
     container.addEventListener('click', (event) => {
-      if (event.target instanceof Element && !event.target.closest('button, a')) activate();
+      if (isTrackBodyClick(event)) activate();
     });
     return button;
   }
@@ -75,16 +120,16 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
     for (const button of document.querySelectorAll('[data-track-like]')) paintLike(button);
   }
 
-  function libraryButtons(track) {
+  function libraryButtons(track, { like: onLike = toggleLike, playlist: onPlaylist = openPlaylistPicker } = {}) {
     if (track.sourceType === 'official') return [];
     const like = el('button', 'icon-btn icon-action');
     like.type = 'button';
     like.dataset.trackLike = track.id;
     like.dataset.trackTitle = track.title;
-    like.addEventListener('click', () => toggleLike(track));
+    like.addEventListener('click', () => onLike(track));
     paintLike(like);
     const playlist = iconButton('playlist-add', translate('Add {track} to playlist', { track: track.title }),
-      () => openPlaylistPicker(track));
+      () => onPlaylist(track));
     playlist.dataset.trackPlaylist = '';
     return [like, playlist];
   }
@@ -115,10 +160,11 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
     return card;
   }
 
-  function buildTrackRow(track, { onRemoveFromContext = null, artworkFallback = true, renderCredits, onChoose, playFromList, playlistOrigin } = {}) {
-    const row = el('div', 'track-row');
+  function buildTrackRow(track, { onRemoveFromContext = null, artworkFallback = true, renderCredits, onChoose, playFromList, playlistOrigin, collectionCard = false } = {}) {
+    const asCard = playlistOrigin || collectionCard;
+    const row = el('div', asCard ? 'playlist-item' : 'track-row');
     const queueTrack = playlistOrigin ? { ...track, chartOrigin: undefined, playlistOrigin } : track;
-    const playBtn = bindTrackPlayback(row, track, 'row-play-btn', onChoose, playFromList, playlistOrigin);
+    const playBtn = bindTrackPlayback(row, track, asCard ? 'queue-idx-btn icon-action' : 'row-play-btn', onChoose, playFromList, playlistOrigin);
     const menuOptions = { play: item => {
       if (playlistOrigin) playBtn.click();
       else { onChoose?.(item); if (playFromList) playFromList(); else player.playTrackImmediately(item); }
@@ -131,7 +177,15 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
       row.dataset.playlistOrigin = playlistOrigin.id;
       row.dataset.playlistOccurrence = playlistOrigin.occurrenceId;
     } else row.classList.toggle('playing', isTrackPlaying(track));
-
+    if (asCard) {
+      const addCopy = queueButton(queueTrack);
+      addCopy.disabled = track.playable === false;
+      appendSongCard(row, track, {
+        play: playBtn, cover: el('span', 'queue-handle', songArtwork(track)), artistLink: true, renderCredits,
+        library: libraryButtons(track), addCopy, more: trackContextMenu.moreButton(queueTrack, menuOptions)
+      });
+      return row;
+    }
     const art = el('div', 'row-art');
     art.style.background = track.accent || 'linear-gradient(135deg, #1e293b, #0f172a)';
     art.append(icon('music'));
@@ -150,10 +204,6 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
       for (const source of metadataSources(track)) appendSourceBadge(sub, source);
     }
     meta.appendChild(sub);
-    if (playlistOrigin) {
-      meta.firstElementChild.dir = 'auto';
-      meta.append(el('small', 'playback-row-status'));
-    }
 
     const dur = el('span', 'row-duration', track.duration ? formatTime(track.duration) : '');
 

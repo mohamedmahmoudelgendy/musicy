@@ -155,7 +155,7 @@ export function updateRepeatUI(player) {
 
 function renderTrackListsPlayingState(isPlaying) {
   const current = state.queue[state.currentIndex];
-  document.querySelectorAll('.track-row[data-track-id]:not([data-playlist-origin])').forEach((row) => {
+  document.querySelectorAll(':is(.track-row,.playlist-item)[data-track-id]:not([data-playlist-origin],[data-chart-index])').forEach((row) => {
     row.classList.toggle('playing', isPlaying && row.dataset.trackId === current?.id);
   });
   document.querySelectorAll('[data-track-play]').forEach((button) => {

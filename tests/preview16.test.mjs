@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { catalogStore, smartCachePlan } from '../app/catalog-store.js';
 import { decideRequest, installNetworkPolicy, setNetworkMode, smartDownloadAllowed } from '../app/network-policy.js';
-import { resolveTransitionStream } from '../app/offline-audio.js';
+import { prepareRecordingCandidate, resolveTransitionStream } from '../app/offline-audio.js';
+import { isPlaybackRoute } from '../app/recording-audio.js';
 import { Playback } from '../app/playback.js';
-import { playbackPreference, setPlaybackPreference } from '../app/playback-preferences.js';
+import { fadeSeconds, overlapSeconds, playbackPreference, setFadeSeconds, setOverlapSeconds, setPlaybackPreference } from '../app/playback-preferences.js';
 import { selectPlaybackSource } from '../app/playback-source.js';
 import { SMART_AGE, SMART_PERMISSION } from '../app/smart-cache.js';
 import { advanceListening, bindSmartOffline, recordQualifiedListen } from '../app/smart-offline.js';
 import { adaptiveOverlap, androidAdaptivePlayback, createPlaybackOutput, createSmoothPlayback, outroRepetition,
-  pcmSilenceEdges, rmsWindows } from '../app/smooth-playback.js';
+  hasFadedOutro, pcmSilenceEdges, rmsWindows } from '../app/smooth-playback.js';
 
 const track = { id: 'fixture', title: 'Fixture', artist: 'Synthetic', duration: 100 };
 const sample = new Blob([new Uint8Array(50)], { type: 'audio/wav' });
@@ -38,6 +39,36 @@ test('playback switches persist independently and default to off', () => {
   }
   assert.equal(playbackPreference('smartOffline', storage()), false);
   assert.equal(playbackPreference('smoothTransitions', storage()), false);
+});
+
+test('overlap duration persists independently, with a bounded default for missing or invalid data', () => {
+  const disk = storage();
+  assert.equal(overlapSeconds(disk), 10);
+  for (const value of [1, 3, 7, 10, 15, 30]) {
+    assert.equal(setOverlapSeconds(value, disk), true);
+    assert.equal(overlapSeconds(disk), value);
+    assert.equal(playbackPreference('smoothTransitions', disk), false);
+  }
+  for (const value of [0, 31, 7.5, NaN, '15']) assert.equal(setOverlapSeconds(value, disk), false);
+  assert.equal(overlapSeconds(disk), 30);
+  disk.setItem('musicy-smooth-seconds', 'invalid');
+  assert.equal(overlapSeconds(disk), 10);
+});
+
+test('fade duration persists separately and is limited by the current window', () => {
+  const disk = storage();
+  assert.equal(fadeSeconds(disk), 2);
+  assert.ok(setOverlapSeconds(15, disk));
+  assert.ok(setFadeSeconds(3, disk));
+  assert.equal(overlapSeconds(disk), 15);
+  assert.equal(fadeSeconds(disk), 3);
+  for (const value of [0, 16, 7.5, NaN, '3']) assert.equal(setFadeSeconds(value, disk), false);
+  assert.ok(setOverlapSeconds(1, disk));
+  assert.equal(fadeSeconds(disk), 1);
+  assert.ok(setOverlapSeconds(10, disk));
+  assert.equal(fadeSeconds(disk), 3);
+  disk.setItem('musicy-fade-seconds', 'invalid');
+  assert.equal(fadeSeconds(disk), 2);
 });
 
 test('idle work is deferred and smart saving requires confirmed visible unmetered Wi-Fi playback', () => {
@@ -297,7 +328,8 @@ function onlineOverlapFixture(options = {}) {
   return { main, alternate, audio, next, moved, smooth };
 }
 
-async function preparedNextFixture(t, { adaptiveAndroid = true, startStandby, loadTransition, localTrack } = {}) {
+async function preparedNextFixture(t, { adaptiveAndroid = true, startStandby, loadTransition, localTrack,
+  loadRecordingCandidate, chart = false } = {}) {
   const appWindow = new EventTarget();
   const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage() });
@@ -309,8 +341,8 @@ async function preparedNextFixture(t, { adaptiveAndroid = true, startStandby, lo
     else delete globalThis.localStorage;
   });
   installNetworkPolicy();
-  const network = (metered = false) => appWindow.dispatchEvent(new CustomEvent('musicy-native-network', {
-    detail: { transport: 'wifi', metered, saveData: false }
+  const network = (metered = false, transport = 'wifi', saveData = false) => appWindow.dispatchEvent(new CustomEvent('musicy-native-network', {
+    detail: { transport, metered, saveData }
   }));
   network();
   const main = new AudioFixture();
@@ -331,7 +363,7 @@ async function preparedNextFixture(t, { adaptiveAndroid = true, startStandby, lo
     alternate.paused = false;
     return Promise.resolve();
   };
-  const player = new Playback({ state, audio, adaptiveAndroid,
+  const player = new Playback({ state, audio, adaptiveAndroid, loadRecordingCandidate,
     sleepSetting: () => sleep, beforeTrackEnd: () => sleep?.option === 'track',
     view: new Proxy({ updateDeckUI: track => deck.push(track?.uid) }, { get: (target, prop) => target[prop] || (() => {}) }),
     persist() {}, onQueueChanged() {}, onPlayed: track => listened.push(track.uid),
@@ -346,7 +378,8 @@ async function preparedNextFixture(t, { adaptiveAndroid = true, startStandby, lo
     }
   });
   t.after(() => player.clearQueue());
-  player.queueTrackList(['a', 'b', 'c'].map(letter => ({ id: 'yt-' + letter.repeat(11), title: letter,
+  player.queueTrackList(['a', 'b', 'c'].map((letter, index) => ({ id: 'yt-' + letter.repeat(11), title: letter,
+    ...(chart && { chartOrigin: { id: 'fixture', index } }),
     artist: 'Synthetic', sourceType: 'ytmusic', duration: letter === 'a' ? 30 : 12 })), { startIndex: 0 });
   await ready();
   const progress = seconds => {
@@ -440,8 +473,255 @@ test('queue, metering, seek and sleep discard Android standby, and desktop does 
         }
         assert.equal(requests[0].signal.aborted, true);
       }
-      assert.equal(alternate.src, '');
+      if (cause === 'local') assert.match(alternate.src, /^blob:/);
+      else assert.equal(alternate.src, '');
       assert.equal(main.volume, 0.8);
+    });
+  }
+});
+
+test('only exact playback endpoints qualify for automatic same-origin buffering', () => {
+  for (const url of [
+    '/api/youtube-audio/Synthetic01?quality=high',
+    '/api/audio-file?' + new URLSearchParams({ id: '1234', url: 'https://synthetic.invalid/media?id=1&test=2' })
+  ]) assert.equal(isPlaybackRoute({ url }), true);
+  for (const url of [
+    '//other.test/api/youtube-audio/Synthetic01?quality=normal',
+    '/api/youtube-audio/Synthetic01?quality=normal&download=1',
+    '/api/youtube-audio/short?quality=low',
+    '/api/audio-file?id=123&url=javascript%3A',
+    '/api/candidates?purpose=download'
+  ]) assert.equal(isPlaybackRoute({ url }), false);
+});
+
+test('Android promotes the actual queued proxy or local file for Next and natural end without a second load', async t => {
+  for (const kind of ['direct', 'chart', 'unknown-duration', 'local']) {
+    for (const ended of [false, true]) await t.test(kind + (ended ? ' end' : ' skip'), async scoped => {
+      const fixture = await preparedNextFixture(scoped, { loadRecordingCandidate: prepareRecordingCandidate,
+        chart: kind === 'chart', localTrack: kind === 'local' });
+      const { player, main, alternate, state, requests, listened, loads } = fixture;
+      if (kind === 'unknown-duration') state.queue[1].duration = 0;
+      if (kind === 'local') {
+        state.queue[1].sourceType = 'device';
+        state.queue[1].id = 'device-fixture';
+        fixture.network(true);
+      }
+      await fixture.warm();
+      assert.equal(requests.length, 0);
+      if (kind === 'local') assert.match(alternate.src, /^blob:/);
+      else assert.equal(alternate.src, '/api/youtube-audio/bbbbbbbbbbb?quality=normal');
+      assert.equal(alternate.volume, 0);
+      if (ended) {
+        main.ended = main.paused = true;
+        player.notifyPlaybackState('pause');
+        player.handleAudioEnded();
+      } else player.playNext();
+      await ready();
+      assert.equal(fixture.clicks(), 1);
+      assert.equal(state.currentIndex, 1);
+      assert.equal(player.snapshot.playing, true);
+      assert.deepEqual(listened, state.queue.slice(0, 2).map(track => track.uid));
+      assert.equal(loads.filter(load => !load.localOnly).length, 1);
+    });
+  }
+});
+
+test('scrubbing preserves a paused same-origin standby but still drops it on a queue change', async t => {
+  const fixture = await preparedNextFixture(t, { loadRecordingCandidate: prepareRecordingCandidate });
+  const { player, alternate, main } = fixture;
+  await fixture.warm();
+  const url = alternate.src;
+  assert.match(url, /^\/api\/youtube-audio\//);
+  player.beginSeek();
+  main.seeking = true;
+  player.notifyPlaybackState('seeking');
+  player.notifyPlaybackState('waiting');
+  player.notifyPlaybackState('timeupdate');
+  assert.equal(alternate.src, url);
+  main.seeking = false;
+  player.notifyPlaybackState('seeked');
+  player.moveQueueItem(2, 1);
+  assert.equal(alternate.src, '');
+});
+
+test('a long overlap requires sustained falling levels and rejects an unreadable or loud ending', () => {
+  const fade = fixtureEnergy(9, time => time < 5 ? .15 : .004);
+  assert.equal(hasFadedOutro(fade, []), true);
+  assert.equal(hasFadedOutro(fade, [.1]), false);
+  assert.equal(hasFadedOutro([], []), false);
+  assert.equal(hasFadedOutro(fixtureEnergy(9, () => .004), []), false);
+  assert.equal(hasFadedOutro(fixtureEnergy(9, time => time < 8 ? .15 : .004), []), false);
+  assert.equal(hasFadedOutro(fixtureEnergy(9, time => time < 5 ? .15 : 0), []), false);
+});
+
+test('Android re-arms the same occurrence after interruption and retries a promoted stream without relogging', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fixture = await preparedNextFixture(t, { loadRecordingCandidate: prepareRecordingCandidate });
+  const { player, alternate, state, progress, listened } = fixture;
+  await fixture.warm();
+  const url = alternate.src;
+  assert.match(url, /^\/api\/youtube-audio\//);
+  player.notifyPlaybackState('waiting');
+  assert.equal(alternate.src, '');
+  progress(4);
+  progress(6.1);
+  await ready();
+  assert.equal(alternate.src, url);
+  player.playNext();
+  await ready();
+  alternate.currentTime = 3;
+  alternate.error = { code: 2 };
+  player.handleAudioError();
+  alternate.error = null;
+  await ready();
+  t.mock.timers.tick(300);
+  await ready();
+  assert.equal(player.snapshot.playing, true);
+  assert.equal(player.snapshot.position, 3);
+  assert.equal(state.currentIndex, 1);
+  assert.deepEqual(listened, state.queue.slice(0, 2).map(track => track.uid));
+});
+
+test('normal cellular warms a known decoder only, then requests audio on Next or near natural end', async t => {
+  for (const ended of [false, true]) await t.test(ended ? 'end' : 'skip', async scoped => {
+    const fixture = await preparedNextFixture(scoped, { loadRecordingCandidate: prepareRecordingCandidate,
+      startStandby(element) {
+        element.dispatchEvent(new Event('waiting'));
+        element.readyState = 4;
+        element.paused = false;
+        return Promise.resolve();
+      } });
+    const { alternate, main, player, loads, requests } = fixture;
+    fixture.network(true, 'mobile');
+    alternate.readyState = 1;
+    alternate.buffered = fixture.ranges(0);
+    await fixture.warm();
+    assert.equal(requests.length, 0);
+    assert.equal(alternate.src, '/api/youtube-audio/bbbbbbbbbbb?quality=normal');
+    assert.equal(alternate.preload, 'metadata');
+    if (ended) {
+      fixture.progress(23);
+      assert.equal(alternate.preload, 'auto');
+      alternate.buffered = fixture.ranges(3);
+      alternate.readyState = 4;
+      alternate.dispatchEvent(new Event('canplay'));
+      assert.equal(alternate.preload, 'metadata');
+      main.ended = main.paused = true;
+      player.handleAudioEnded();
+    } else player.playNext();
+    await ready();
+    assert.equal(alternate.preload, 'auto');
+    assert.equal(player.snapshot.playing, true);
+    assert.equal(fixture.state.currentIndex, 1);
+    assert.equal(loads.filter(load => !load.localOnly).length, 1);
+  });
+});
+
+test('fixed fades follow the selected media clock and master volume before, during and after promotion', async t => {
+  for (const [seconds, fade] of [[10, 2], [15, 3]]) await t.test(String(seconds), async scoped => {
+    const fixture = await preparedNextFixture(scoped, { loadRecordingCandidate: prepareRecordingCandidate });
+    const { player, state, main, alternate, progress, ranges, clicks } = fixture;
+    const nativeLevels = [];
+    window.MusicyLocalPlayback = { setVolume: value => nativeLevels.push(value) };
+    setPlaybackPreference('smoothTransitions', true);
+    setOverlapSeconds(seconds);
+    setFadeSeconds(fade);
+    alternate.duration = state.queue[1].duration = 32;
+    // A streaming decoder may have just a few seconds buffered at a time.
+    alternate.buffered = ranges(3);
+    await fixture.warm();
+    state.volume = 0.6;
+    player.updatePlaybackVolume();
+    assert.equal(main.volume, 0.6);
+    assert.equal(alternate.volume, 0);
+    progress(30 - seconds - 0.01);
+    assert.equal(clicks(), 0);
+    progress(30 - seconds);
+    await ready();
+    assert.equal(clicks(), 1);
+    assert.equal(main.volume, 0.6);
+    alternate.currentTime = 0.01;
+    progress(30 - seconds + 0.01);
+    alternate.currentTime = fade / 2 + 0.01;
+    progress(30 - seconds + fade / 2 + 0.01);
+    assert.ok(Math.abs(main.volume - 0.3) < 0.002);
+    assert.ok(Math.abs(alternate.volume - 0.3) < 0.002);
+    state.muted = true;
+    player.updatePlaybackVolume();
+    assert.ok(main.muted && alternate.muted);
+    state.muted = false;
+    state.volume = 0.2;
+    player.updatePlaybackVolume();
+    assert.ok(!main.muted && !alternate.muted);
+    assert.ok(Math.abs(main.volume + alternate.volume - 0.2) < 1e-8);
+    assert.deepEqual(nativeLevels, [0.6, 0, 0.2]);
+    assert.equal(state.currentIndex, 0);
+    alternate.currentTime = fade + 0.02;
+    progress(30 - seconds + fade + 0.02);
+    assert.equal(state.currentIndex, 1);
+    assert.equal(main.paused, true);
+    assert.equal(alternate.volume, 0.2);
+    assert.equal(player.snapshot.position, fade + 0.02);
+    assert.equal(clicks(), 1);
+  });
+});
+
+test('automatic overlap promotes a suspended proxy once, even with late metadata and a timestamp offset', async t => {
+  const fixture = await preparedNextFixture(t, { loadRecordingCandidate: prepareRecordingCandidate });
+  const { player, state, alternate, main, progress, loads, listened } = fixture;
+  setPlaybackPreference('smoothTransitions', true);
+  alternate.readyState = 1;
+  alternate.duration = Infinity;
+  alternate.buffered = fixture.ranges(0);
+  await fixture.warm();
+  player.notifyPlaybackState('stalled');
+  assert.equal(alternate.preload, 'metadata');
+  alternate.duration = 12;
+  alternate.dispatchEvent(new Event('durationchange'));
+  progress(23);
+  assert.equal(alternate.preload, 'auto');
+  progress(28.6);
+  await ready();
+  assert.equal(fixture.clicks(), 1);
+  assert.equal(main.volume, 0.8);
+  alternate.buffered = { length: 1, start: () => 0.012, end: () => 5 };
+  alternate.readyState = 4;
+  alternate.currentTime = 0.01;
+  progress(28.7);
+  alternate.currentTime = 0.7;
+  progress(29.4);
+  assert.ok(main.volume > 0 && main.volume < 0.8);
+  assert.ok(alternate.volume > 0 && alternate.volume < 0.8);
+  main.ended = main.paused = true;
+  player.handleAudioEnded();
+  assert.equal(state.currentIndex, 1);
+  assert.equal(player.snapshot.playing, true);
+  assert.deepEqual(listened, state.queue.slice(0, 2).map(track => track.uid));
+  assert.equal(loads.filter(load => !load.localOnly).length, 1);
+});
+
+test('mobile standby respects saver, privacy, visibility, network changes and unknown sources', async t => {
+  for (const cause of ['saver', 'offline', 'private', 'hidden', 'system-saver', 'unknown', 'lookup', 'cancel']) {
+    await t.test(cause, async scoped => {
+      const fixture = await preparedNextFixture(scoped, { loadRecordingCandidate: prepareRecordingCandidate });
+      const { alternate, player, requests, state } = fixture;
+      scoped.after(() => setNetworkMode('normal'));
+      fixture.network(true, 'mobile', cause === 'system-saver' ? true : cause === 'unknown' ? null : false);
+      if (cause === 'saver' || cause === 'offline') setNetworkMode(cause);
+      if (cause === 'private') localStorage.setItem('musicy-private-history', '1');
+      if (cause === 'hidden') {
+        globalThis.document = Object.assign(new EventTarget(), { hidden: true });
+        scoped.after(() => { delete globalThis.document; });
+      }
+      if (cause === 'lookup') state.queue[1].id = 'musicbrainz-00000000-0000-0000-0000-000000000001';
+      await fixture.warm();
+      if (cause === 'cancel') {
+        assert.ok(alternate.src);
+        fixture.network(true, 'mobile', true);
+        player.transitionNetworkChanged();
+      }
+      assert.equal(requests.length, 0);
+      assert.equal(alternate.src, '');
     });
   }
 });

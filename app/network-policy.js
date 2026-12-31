@@ -44,6 +44,14 @@ export function onlineTransitionAllowed() {
     && globalThis.navigator?.onLine !== false;
 }
 
+// Only a known playback ID can use the lighter mobile standby path. Keep
+// searches, downloads, unknown connections and metered Wi-Fi out of it.
+export function mobileStandbyAllowed() {
+  return mode === 'normal' && network.transport === 'mobile' && network.saveData === false
+    && globalThis.navigator?.connection?.saveData !== true && !globalThis.document?.hidden
+    && globalThis.navigator?.onLine !== false;
+}
+
 export function smartDownloadAllowed({ requestMode = mode, transport = network.transport,
   metered = network.metered, saveData = network.saveData === true || globalThis.navigator?.connection?.saveData === true
     ? true : network.saveData ?? globalThis.navigator?.connection?.saveData,

@@ -182,9 +182,8 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
     refreshListShuffleButtons();
     deviceTools.status.textContent = deviceReady ? rows.length + ' of ' + deviceTracks.length + ' local files' : 'Loading local files...';
     deviceHost.replaceChildren(...rows.map(({ track }, position) => buildTrackRow(track, {
+      collectionCard: true,
       playFromList: () => player.queueTrackList(rows.map(item => item.track), { startIndex: position, localSelection: true }),
-      artworkFallback: false,
-      renderCredits: sub => sub.append(el('span', '', track.artist || 'Unknown artist'), el('span', 'source-badge', 'On device'))
     })));
     if (!rows.length) deviceHost.append(el('div', 'empty-box', !deviceReady ? 'Loading local library...' :
       deviceTracks.length ? 'No matching local files.' : 'Import audio to add songs stored on this device.'));
@@ -203,6 +202,7 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
     refreshListShuffleButtons();
     tools.status.textContent = rows.length + ' of ' + state.likedTracks.length + ' favorites';
     host.replaceChildren(...rows.map(({ track }, position) => buildTrackRow(track, {
+      collectionCard: true,
       playFromList: track.sourceType === 'device' || networkMode() === 'offline'
         ? () => player.queueTrackList(rows.map(item => item.track),
           { startIndex: position, localSelection: networkMode() !== 'offline' }) : undefined
@@ -296,9 +296,6 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
           savePlaylistTracks(pl, pl.tracks.filter(item => item.occurrenceId !== track.occurrenceId));
         }
       });
-      const rank = el('span', 'collection-rank', String(index + 1));
-      rank.setAttribute('aria-hidden', 'true');
-      row.prepend(rank);
       if (!editing) {
         list.append(row);
         continue;

@@ -3,7 +3,8 @@ import { findSavedRecording } from './playback-source.js';
 import { searchKey } from './search-keys.js';
 import { libraryHistory, sameCollection, trackCollection } from './collection-history.js';
 import { loadLocalCatalog } from './local-catalog.js';
-import { el, setArtworkImage } from './ui-elements.js';
+import { el, iconButton, setArtworkImage } from './ui-elements.js';
+import { appendSongCard, isTrackBodyClick, songArtwork } from './track-views.js';
 import { withTimeout } from './abort.js';
 import { decideRequest, networkMode } from './network-policy.js';
 import { chartEntries, chartFeedKey, createChartFeedStore, feedMessage } from './chart-feed.js';
@@ -16,7 +17,7 @@ import { isLiked } from './app-state.js';
 import { paintCollectionPlayButton, paintPlaybackIndicators } from './playback-indicator.js';
 import { toggleCollectionPlayback } from './playback-queue.js';
 
-export async function discover(player, state, buildTrackRow, search, setView, { trackContextMenu, toggleLike, openPlaylistPicker } = {}) {
+export async function discover(player, state, buildTrackRow, search, setView, { trackContextMenu, toggleLike, openPlaylistPicker, libraryButtons } = {}) {
   const catalog = await loadLocalCatalog().catch(() => null);
   const host = document.querySelector('#alphaMixes');
   const chartHost = document.querySelector('#alphaCharts');
@@ -80,7 +81,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
       mixTitle.textContent = t(name);
       mixStatus.textContent = t('{count} tracks', { count: tracks.length });
       mixPlay.disabled = !tracks.length;
-      list.replaceChildren(...tracks.map(track => buildTrackRow(track)));
+      list.replaceChildren(...tracks.map(track => buildTrackRow(track, { collectionCard: true })));
       setView('mix');
       mixTitle.focus({ preventScroll: true });
     };
@@ -342,35 +343,18 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     const chartTracks = chartQueueEntries(chart);
     rows.replaceChildren(...chart.tracks.map((track, index) => {
       // Reading/rendering rows never resolves or transfers audio.
-      const row = el('li', 'chart-metadata-row');
+      const row = el('li', 'chart-metadata-row playlist-item');
+      const entry = chartTracks[index];
       row.dataset.chartId = chart.id;
       row.dataset.chartIndex = String(index);
-      row.dataset.trackId = chartTracks[index]?.id || '';
+      row.dataset.trackId = entry.id;
       row.dataset.trackTitle = track.title;
-      const rank = el('span', 'chart-rank collection-rank', String(index + 1));
-      const cover = el('span', 'chart-row-cover');
-      const image = el('img');
-      image.alt = '';
-      image.loading = 'lazy';
-      setArtworkImage(image, track.artworkUrl);
-      cover.append(image);
-      const info = el('div', 'chart-track-info');
-      const name = el('strong', '', track.title || t('Unknown title'));
-      const artist = el('small', '', track.artist || t('Unknown artist'));
-      name.dir = artist.dir = 'auto';
-      info.append(name, artist);
-      const rowStatus = el('small', 'chart-row-status');
-      rowStatus.setAttribute('role', 'status');
-      info.append(rowStatus);
-      const playbackStatus = el('small', 'playback-row-status');
-      info.append(playbackStatus);
-      if (track.sourceLabel) info.append(el('small', 'chart-track-source', track.sourceLabel));
-      const play = el('button', 'icon-btn chart-row-action', icon('play'));
-      play.type = 'button';
+      const play = iconButton('play', t('Play now') + ': ' + track.title,
+        () => runChartAction('play', index, track), { className: 'queue-idx-btn icon-action', filled: true });
       play.dataset.chartPlay = '';
-      play.setAttribute('aria-label', t('Play now') + ': ' + track.title);
-      play.title = t('Play now');
-      play.onclick = () => runChartAction('play', index, track);
+      row.addEventListener('click', event => {
+        if (isTrackBodyClick(event)) play.click();
+      });
       const actions = () => [
         { glyph: 'play', label: 'Play now', action: () => runChartAction('play', index, track) },
         { glyph: 'queue-add', label: 'Add to queue', action: () => runChartAction('queue', index, track) },
@@ -380,9 +364,21 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
         { glyph: 'download', label: 'Save for offline', action: () => showOfflineSave([chartTracks[index]]) },
         { glyph: 'file-audio', label: 'Attach offline audio', action: () => chooseOfflineAudio(chartTracks[index]) }
       ];
-      const more = trackContextMenu?.customMoreButton(track.title, actions);
-      row.append(rank, cover, info, play);
-      if (more) { more.classList.add('chart-row-action'); row.append(more); }
+      const more = trackContextMenu.customMoreButton(track.title, actions);
+      trackContextMenu.attach(row, () => entry, { getTitle: () => track.title, getActions: actions });
+      const library = libraryButtons(entry, {
+        like: () => runChartAction('like', index, track),
+        playlist: () => runChartAction('playlist', index, track)
+      });
+      const addCopy = iconButton('queue-add', t('Add {track} to queue', { track: track.title }),
+        () => runChartAction('queue', index, track));
+      for (const button of [play, ...library, addCopy, more]) button.classList.add('chart-row-action');
+      appendSongCard(row, entry, {
+        play, cover: el('span', 'queue-handle', songArtwork(entry)), artistLink: true, library, addCopy, more
+      });
+      const rowStatus = el('small', 'chart-row-status');
+      rowStatus.setAttribute('role', 'status');
+      row.querySelector('.queue-meta').append(rowStatus);
       return row;
     }));
     if (!chart.tracks.length && !record.pending) {

@@ -6,7 +6,7 @@ from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from alpha_server import Handler, valid_audio_response_range
+from alpha_server import DecoderPrefixes, Handler, SeekPriority, android_audio_range, valid_audio_response_range
 
 
 class QuietHandler(Handler):
@@ -15,6 +15,43 @@ class QuietHandler(Handler):
 
 
 class AudioRangeTest(unittest.TestCase):
+    def test_prefix_replay_is_contiguous_short_lived_and_scoped_to_the_resolved_format(self):
+        cache = DecoderPrefixes()
+        fmt, other = {}, {}
+        with patch('alpha_server.time.monotonic', return_value=5) as now:
+            cache.append(fmt, 0, 20, b'abc')
+            cache.append(fmt, 4, 20, b'ef')
+            self.assertIsNone(cache.read(fmt, 3))
+            cache.append(fmt, 3, 20, b'def')
+            self.assertEqual(cache.read(fmt, 1), (20, b'bcdef'))
+            self.assertIsNone(cache.read(other, 0))
+            cache.append(other, 0, 20, b'other')
+            cache.append({}, 0, 20, b'third')
+            self.assertIsNone(cache.read(fmt, 0))
+            now.return_value = 246
+            self.assertIsNone(cache.read(other, 0))
+
+    def test_android_open_ranges_limit_the_header_and_preserve_seek_offsets(self):
+        self.assertEqual(android_audio_range('bytes=0-', 96), ('bytes=0-65535', 13800))
+        self.assertEqual(android_audio_range('bytes=65536-', 96), ('bytes=65536-196607', 13800))
+        self.assertEqual(android_audio_range('bytes=1000000-', 96), ('bytes=1000000-1131071', 13800))
+        self.assertEqual(android_audio_range('bytes=19-23', 96), ('bytes=19-23', None))
+        self.assertEqual(android_audio_range(None, 96), (None, None))
+
+    def test_seek_wakes_only_active_stream_and_expires_on_budget_stop_or_timeout(self):
+        priority = SeekPriority()
+        with patch('alpha_server.time.monotonic', return_value=10) as now:
+            priority.signal('active', True)
+            self.assertFalse(priority.wait('standby', 16384, 0))
+            self.assertTrue(priority.wait('active', 384 * 1024, 11))
+            self.assertFalse(priority.wait('active', 1, 0))
+            priority.signal('active', True)
+            priority.signal('active', False)
+            self.assertFalse(priority.wait('active', 1, 0))
+            priority.signal('active', True)
+            now.return_value = 15
+            self.assertFalse(priority.wait('active', 1, 0))
+
     def test_partial_responses_match_requested_offsets(self):
         self.assertTrue(valid_audio_response_range('bytes=2-4', 206, 'bytes 2-4/5'))
         self.assertTrue(valid_audio_response_range('bytes=20-', 206, 'bytes 20-99/100'))

@@ -142,7 +142,12 @@ export function bindNetworkUsage() {
   const notice = document.getElementById('networkBudgetNotice');
   const native = navigator.userAgent.includes('MusicyAndroid');
   const legacyKey = native ? 'musicy-uid-network-days-v1' : 'musicy-network-days-v1';
-  const key = legacyKey.replace('-v1', '-v2');
+  // The Android UID series includes both ends of 127.0.0.1 transfers.
+  // Never carry those values into external response totals or alerts.
+  const key = native ? 'musicy-external-network-days-v1' : 'musicy-network-days-v2';
+  const rawKey = 'musicy-uid-network-days-v2';
+  const rawHistory = document.createElement('p');
+  if (native) osUsage.append(direction, rawHistory);
   let days = readDays();
   let session = null;
   let unsaved = false;
@@ -153,6 +158,7 @@ export function bindNetworkUsage() {
   let osSample;
 
   let categorized = {};
+  let pendingBytes = 0;
   let backendSample;
   let updateSample;
   let privacyEpoch = 0;
@@ -180,11 +186,23 @@ export function bindNetworkUsage() {
   function addCategory(kind, bytes) {
     if (!validBytes(bytes) || privateHistoryEnabled()) return;
     categorized[kind] = (categorized[kind] ?? 0) + bytes;
+    if (native && bytes) {
+      // A grid of covers can be delivered in a single observer callback.
+      // Batch it into one storage write and one render.
+      if (!pendingBytes) queueMicrotask(() => {
+        const total = pendingBytes;
+        pendingBytes = 0;
+        if (total) recordBytes(total);
+      });
+      pendingBytes += bytes;
+    }
   }
 
   function renderCategories() {
     categoryTitle.textContent = translate('Measured response bodies (this session)');
-    categoryNote.textContent = translate('Counts only observed response bytes. Hidden traffic and transfer overhead may be missing. These figures are separate from usage totals.');
+    categoryNote.textContent = translate(native
+      ? 'These measured responses are included in the totals above.'
+      : 'Counts only observed response bytes. Hidden traffic and transfer overhead may be missing. These figures are separate from usage totals.');
     const privateMode = privateHistoryEnabled();
     for (const [kind, nodes] of Object.entries(categoryOutputs)) {
       nodes.label.textContent = translate(usageCategories[kind]);
@@ -223,24 +241,25 @@ export function bindNetworkUsage() {
 
   function updateCategoryTimer() {
     clearInterval(categoryTimer);
-    if (analysis.open && !document.hidden && playing && networkMode() !== 'offline' && !privateHistoryEnabled()) {
-      categoryTimer = setInterval(sampleBackend, 5000);
+    if ((analysis.open || native) && !document.hidden && playing && networkMode() !== 'offline' && !privateHistoryEnabled()) {
+      categoryTimer = setInterval(sampleBackend, analysis.open ? 5000 : 15000);
     }
   }
 
   function resetCategoryObservation() {
     cancelCategorySample();
     privacyEpoch++;
+    pendingBytes = 0;
     observedAfter = performance.now();
     backendSample = undefined;
     updateSample = undefined;
     renderCategories();
-    if (analysis.open || playing) sampleBackend();
+    if (native || analysis.open || playing) sampleBackend();
     updateCategoryTimer();
   }
 
   function readDays() {
-    const value = read('localStorage', key, null) ?? read('localStorage', legacyKey, {});
+    const value = read('localStorage', key, null) ?? (native ? {} : read('localStorage', legacyKey, {}));
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   }
 
@@ -251,15 +270,17 @@ export function bindNetworkUsage() {
       outputs[index].textContent = bytes === null ? translate('Not measured') : formatMb(bytes);
     });
     note.textContent = translate(native
-      ? nativeUnavailable
-        ? 'Android reported that network measurement is unavailable.'
-        : 'Android reports combined received and sent bytes for Musicy while it is running.'
+      ? 'Totals and alerts count observed external response bodies since this update. Local transfers are excluded. Some requests, uploads and network overhead are missing.'
       : 'The browser reports visible external resource transfers. Locally proxied and opaque traffic may be missing.');
     direction.hidden = !native;
     if (native) {
-      direction.textContent = sessionDirection ? translate('This session: received {rx}, sent {tx}.',
+      direction.textContent = !nativeUnavailable && sessionDirection ? translate('Raw Android traffic this session includes local transfers. Received {rx}, sent {tx}.',
         { rx: formatMb(sessionDirection.rx), tx: formatMb(sessionDirection.tx) })
         : translate('Session receive and send totals are unavailable.');
+      const previous = read('localStorage', rawKey, null) ?? read('localStorage', legacyKey, {});
+      const prior = summarizeNetworkDays(previous, new Date()).month;
+      rawHistory.textContent = prior === null ? '' : translate('Before this update, Android recorded {total} in the last 30 days including local transfers.', { total: formatMb(prior) });
+      rawHistory.hidden = prior === null;
       osUsage.hidden = false;
       for (const kind of ['wifi', 'mobile', 'vpn']) {
         const output = osUsage.querySelector('[data-transport="' + kind + '"]');
@@ -296,23 +317,17 @@ export function bindNetworkUsage() {
     else apply();
   }
 
-  function recordBytes(bytes, split = null) {
+  function recordBytes(bytes) {
     if (privateHistoryEnabled()) return;
     const now = new Date();
     const date = dateKey(now);
     changeUsage(() => {
       const previous = days[date];
       if (bytes === 0 && session !== null && validBytes(previous?.total)) return false;
-      if (split && (session === null || sessionDirection)) {
-        sessionDirection = { rx: (sessionDirection?.rx ?? 0) + split.rx, tx: (sessionDirection?.tx ?? 0) + split.tx };
-      } else if (!split && bytes) sessionDirection = null;
       session = (session ?? 0) + bytes;
       const total = validBytes(previous) ? previous : validBytes(previous?.total) ? previous.total : 0;
-      const complete = split && (total === 0 || validBytes(previous?.rx) && validBytes(previous?.tx));
       days[date] = {
-        day: date, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, total: total + bytes,
-        rx: complete ? (previous?.rx ?? 0) + split.rx : null,
-        tx: complete ? (previous?.tx ?? 0) + split.tx : null
+        day: date, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, total: total + bytes
       };
       const cutoff = daysAgo(now, 30);
       for (const previous of Object.keys(days)) {
@@ -323,6 +338,7 @@ export function bindNetworkUsage() {
   }
 
   if (native) {
+    sampleBackend();
     let last = read('sessionStorage', NATIVE_SAMPLE_KEY, null);
     window.addEventListener('musicy-native-usage', event => { osSample = event.detail; render(); });
     window.addEventListener('musicy-native-traffic', event => {
@@ -340,8 +356,11 @@ export function bindNetworkUsage() {
         last = sample;
         try { sessionStorage.setItem(NATIVE_SAMPLE_KEY, JSON.stringify(last)); } catch {}
       }
-      if (wasUnavailable) render();
-      recordBytes(delta, split);
+      if (!privateHistoryEnabled()) {
+        if (split) sessionDirection = { rx: (sessionDirection?.rx ?? 0) + split.rx, tx: (sessionDirection?.tx ?? 0) + split.tx };
+        else if (delta) sessionDirection = null;
+        if (wasUnavailable || analysis.open) render();
+      }
     });
   }
   if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes('resource')) {
@@ -369,7 +388,7 @@ export function bindNetworkUsage() {
   document.addEventListener('musicy-private-history', resetCategoryObservation);
   document.addEventListener('musicy-network-policy', () => {
     if (networkMode() === 'offline') cancelCategorySample();
-    else if (analysis.open || playing) sampleBackend();
+    else if (native || analysis.open || playing) sampleBackend();
     updateCategoryTimer();
   });
   document.addEventListener('musicy-playback-state', event => {
@@ -415,7 +434,7 @@ export function bindNetworkUsage() {
     if (document.hidden) cancelCategorySample();
     else {
       render();
-      if (analysis.open || playing) sampleBackend();
+      if (native || analysis.open || playing) sampleBackend();
     }
     updateCategoryTimer();
   });
@@ -424,6 +443,12 @@ export function bindNetworkUsage() {
     changeUsage(() => {
       session = null;
       sessionDirection = null;
+      if (native) {
+        try {
+          localStorage.removeItem(rawKey);
+          localStorage.removeItem(legacyKey);
+        } catch {}
+      }
       days = {};
       categorized = {};
       resetCategoryObservation();

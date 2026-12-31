@@ -217,8 +217,7 @@ function saveCollections(changes, undo = false) {
 
 document.addEventListener('musicy-library-imported', event => {
   if (event.detail.settingsRestored) {
-    els.audioEl.volume = state.volume;
-    els.audioEl.muted = state.muted;
+    player.updatePlaybackVolume();
     updateVolumeUI();
     playerView.updateRepeatUI(player);
   }
@@ -457,5 +456,5 @@ init().then(async () => {
   migrateListeningHistory(state.recentTracks, catalog);
   const { discover } = await import('./discovery.js');
   await discover(player, state, trackViews.buildTrackRow, album => search.openFromLibrary('album', album), setView,
-    { trackContextMenu, toggleLike, openPlaylistPicker });
+    { trackContextMenu, toggleLike, openPlaylistPicker, libraryButtons: trackViews.libraryButtons });
 });

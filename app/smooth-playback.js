@@ -1,4 +1,4 @@
-import { authorizedTransitionStream } from './recording-audio.js';
+import { authorizedTransitionStream, isPlaybackRoute } from './recording-audio.js';
 import { durationMatches } from './recording-match.js';
 
 const MAX_SILENCE = 5;
@@ -14,8 +14,15 @@ const ONLINE_BUFFER_TIMEOUT_MS = 8000;
 const EARLY_STABLE_SECONDS = 2;
 const CURRENT_BUFFER_SECONDS = 5;
 const NEXT_BUFFER_SECONDS = 2;
+const STANDBY_BUFFER_SECONDS = 5;
+const SKIP_FADE_SECONDS = 0.22;
 const READY_PLAY_TIMEOUT_MS = 2000;
 const SHORT_OVERLAP = 0.5;
+const ANDROID_OVERLAP = 1.5;
+const LONG_OVERLAP = 10;
+const TAIL_WINDOW = 20;
+// Encoded media timestamps can start a few milliseconds after zero.
+const TIMESTAMP_SLOP = 0.05;
 const MIN_OVERLAP = 0.15;
 const BUFFER_PADDING = 0.5;
 const RMS_WINDOW = 0.05;
@@ -112,15 +119,34 @@ export function adaptiveOverlap(outro, intro, repeatedPhraseSeconds = 0) {
   return SHORT_OVERLAP;
 }
 
+// Require a sustained fall from a clearly audible passage. A quiet track,
+// missing capture, or a single gap between phrases is not enough evidence.
+export function hasFadedOutro(tail, intro) {
+  if (tail.length < 6 / RMS_WINDOW || (intro.length && meanEnergy(intro) > 0.04)) return false;
+  const baseline = meanEnergy(tail.slice(0, 2 / RMS_WINDOW));
+  if (baseline < 0.005) return false;
+  const quiet = tail.slice(-2.5 / RMS_WINDOW);
+  return quiet.some(level => level > 0) && quiet.every(level => level <= Math.min(0.012, baseline / 6));
+}
+
 function bufferedThrough(element, start, seconds) {
   if (element.readyState < 3 || !element.buffered || !Number.isFinite(start)) return 0;
   const buffered = element.buffered;
   for (let i = 0; i < buffered.length; i++) {
-    if (buffered.start(i) <= start && buffered.end(i) > start) {
+    if (buffered.start(i) <= start + TIMESTAMP_SLOP && buffered.end(i) > start) {
       return Math.min(seconds, buffered.end(i) - start);
     }
   }
   return 0;
+}
+
+function matchesStandbyDuration(staged) {
+  const { source, element, next } = staged;
+  if (!Number.isFinite(element.duration) || element.duration <= 0) return false;
+  if (staged.local) return true;
+  if (source.duration > 0) return durationMatches(Number(source.duration), element.duration);
+  return isPlaybackRoute(source) && /^yt-[\w-]{11}$/.test(next.id)
+    && source.url.startsWith('/api/youtube-audio/' + next.id.slice(3) + '?');
 }
 
 // Read an eligible, already playing media stream without routing playback through Web Audio.
@@ -293,12 +319,14 @@ export function androidAdaptivePlayback() {
 
 export function createSmoothPlayback({ audio, settings, getNext, loadLocal, loadOnline,
   adaptiveOnline = androidAdaptivePlayback(), onlineAllowed = () => false, getCurrent = () => undefined, getCurrentSource = () => undefined,
-  earlyOnline = false, loadRecordingCandidate, isChart = () => false, getNextIdentity = () => undefined,
+  earlyOnline = false, overlapSeconds, fadeSeconds = overlapSeconds, loadRecordingCandidate, isChart = () => false, getNextIdentity = () => undefined,
   canMix = () => true, canPrepare = () => true, canOverlap = () => true, diagnostics = () => undefined, onHandoff }) {
   let mix;
   let lastReadySeconds = 6;
   let lastOverlapSeconds = SHORT_OVERLAP;
-  const prepSeconds = () => Math.max(8, Math.min(18, Math.ceil(lastReadySeconds + lastOverlapSeconds + 2)));
+  const prepSeconds = () => overlapSeconds && canMix() ? overlapSeconds() + 8
+    : Math.max(earlyOnline && canMix() ? 16 : 8,
+    Math.min(18, Math.ceil(lastReadySeconds + lastOverlapSeconds + 2)));
   let fadeStart;
   let fadingOut = false;
   let blockedNext;
@@ -317,7 +345,11 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
     const { volume, muted } = settings();
     return { volume, muted };
   };
+  let primary = 1;
+  let secondary = 0;
   function apply(gain, secondaryGain = 0) {
+    primary = gain;
+    secondary = secondaryGain;
     const { volume, muted } = levels();
     audio.muted = muted;
     audio.volume = Math.min(1, volume * gain);
@@ -335,6 +367,9 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
     fadeStart = undefined;
     fadingOut = false;
     if (previous) {
+      // A pause, seek or network change may cancel a healthy reservation.
+      // Re-arm once the same occurrence is stable again.
+      if (earlyOnline && previous.online) triedOnline = undefined;
       previous.controller.abort();
       previous.metadataController?.abort();
       clearTimeout(previous.metadataTimeout);
@@ -377,21 +412,20 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
       if (!valid(staged)) return;
       if (!(local?.blob instanceof Blob) || !local.blob.size) {
         staged.missingLocal = true;
-        if (speculative) prepareOnline(staged);
+        if (speculative && onlineAllowed() && next.sourceType !== 'device') prepareOnline(staged);
         return;
       }
       staged.local = local;
-      if (!speculative) prepareLocal(staged, outgoing);
+      prepareLocal(staged, outgoing);
     })();
   }
   function prepareLocal(staged, outgoing) {
-    staged.localStarted = true;
     void (async () => {
       const { local } = staged;
       const element = audio.standby();
       element.volume = 0;
       if (element.volume !== 0 || !Number.isFinite(audio.volume)) return;
-      const [incomingEdges, outgoingEdges] = await Promise.all([
+      const [incomingEdges, outgoingEdges] = overlapSeconds ? [{}, {}] : await Promise.all([
         pcmSilenceEdges(local.blob).catch(() => ({})),
         outgoing ? pcmSilenceEdges(outgoing).catch(() => ({})) : {}
       ]);
@@ -400,17 +434,33 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
       staged.url = URL.createObjectURL(local.blob);
       staged.lead = incomingEdges.lead || 0;
       staged.tail = outgoingEdges.tail || 0;
+      if (earlyOnline) {
+        staged.diagnostics = diagnostics();
+        if (!overlapSeconds) prepareAnalysis(staged);
+      }
       element.muted = levels().muted;
       element.preload = 'auto';
       element.src = staged.url;
       element.load();
     })().catch(() => {});
   }
+  function prepareAnalysis(staged) {
+    staged.intro = trustedWindows(staged.source?.transitionAnalysis?.intro, 80);
+    staged.probeOutcome = staged.intro.length ? 'provided' : 'not-attempted';
+    staged.probeSampleCount = 0;
+    const currentSource = getCurrentSource();
+    staged.outro = authorizedTransitionStream(currentSource)
+      ? trustedWindows(currentSource.transitionAnalysis?.outro, earlyOnline ? 240 : 120) : [];
+    staged.liveTail = [];
+    staged.captureEligible = (earlyOnline || !staged.outro.length) && (authorizedTransitionStream(currentSource)
+      || (earlyOnline && (isPlaybackRoute(currentSource) || audio.src?.startsWith('blob:'))));
+    staged.liveSpectrum = [];
+  }
   function valid(staged) {
     return mix === staged && !staged.controller.signal.aborted && staged.next === getNext()
       && staged.current === getCurrent() && staged.identity === getNextIdentity()
-      && (!staged.speculative || staged.local || canPrepare(staged.next))
-      && (!(staged.online || (staged.speculative && !staged.local)) || onlineAllowed());
+      && (!staged.speculative || canPrepare(staged.next))
+      && (!staged.online || onlineAllowed());
   }
   function recordTransfer(staged, wasted = false) {
     if (!staged.source || !staged.diagnostics) return;
@@ -419,34 +469,29 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
       .reduce((sum, entry) => sum + entry.transferSize, 0);
     staged.diagnostics.record('transition-transfer', bytes > 0 ? { bytes, wasted } : { reason: 'bytes-unavailable', wasted });
   }
-  function prepareMetadata(staged) {
+  async function prepareMetadata(staged) {
     if (!loadRecordingCandidate) return;
     const controller = new AbortController();
     staged.metadataController = controller;
     const started = performance.now();
     staged.metadataTimeout = setTimeout(() => controller.abort(), ONLINE_SEARCH_TIMEOUT_MS);
-    void (async () => {
-      try {
-        const candidate = await loadRecordingCandidate(staged.next, controller.signal);
-        if (!controller.signal.aborted && valid(staged) && candidate) {
-          staged.nextCandidate = candidate;
-          staged.diagnostics?.record('transition-metadata-ready', { durationMs: Math.round(performance.now() - started) });
-        }
-      } catch {
-        // The foreground resolver owns retries and availability notices.
-      } finally {
-        clearTimeout(staged.metadataTimeout);
+    try {
+      const candidate = await loadRecordingCandidate(staged.next, controller.signal);
+      if (!controller.signal.aborted && valid(staged) && candidate) {
+        staged.nextCandidate = candidate;
+        staged.diagnostics?.record('transition-metadata-ready', { durationMs: Math.round(performance.now() - started) });
+        return candidate.source;
       }
-    })();
+    } catch {
+      // The foreground resolver owns retries and availability notices.
+    } finally {
+      clearTimeout(staged.metadataTimeout);
+    }
   }
   function prepareOnline(staged) {
     triedOnline = staged.next;
     staged.online = true;
     staged.diagnostics = adaptiveOnline ? diagnostics() : undefined;
-    if (earlyOnline) {
-      prepareMetadata(staged);
-      if (isChart(staged.next) || !loadOnline) return;
-    }
     const controller = new AbortController();
     staged.mediaController = controller;
     const started = performance.now();
@@ -462,11 +507,19 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
     staged.timeout = setTimeout(() => expire('lookup-timeout'),
       adaptiveOnline ? ONLINE_SEARCH_TIMEOUT_MS : LEGACY_ONLINE_TIMEOUT_MS);
     void (async () => {
-      const source = await loadOnline(staged.next, controller.signal);
+      // Prefer exactly the source foreground playback would use. Chart rows
+      // can share a validated same-origin route, never an unrelated lookup.
+      const candidate = earlyOnline && loadRecordingCandidate ? await prepareMetadata(staged) : undefined;
+      if (controller.signal.aborted || !valid(staged)) return;
+      const proxy = isPlaybackRoute(candidate);
+      staged.proxy = proxy;
+      staged.mobile = proxy && staged.nextCandidate.mobile;
+      const source = proxy ? candidate : (!earlyOnline || !isChart(staged.next))
+        && loadOnline && await loadOnline(staged.next, controller.signal);
       if (mix !== staged || controller.signal.aborted) return;
       if (!valid(staged)) return expire('selection-or-network');
       if (adaptiveOnline) clearTimeout(staged.timeout);
-      if (!authorizedTransitionStream(source)) return expire('ineligible-source');
+      if (!proxy && !authorizedTransitionStream(source)) return expire('ineligible-source');
       const element = audio.standby();
       element.volume = 0;
       if (element.volume !== 0 || !Number.isFinite(audio.volume)) return expire('volume-control');
@@ -479,17 +532,9 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
         element.load();
         return;
       }
-      staged.intro = trustedWindows(source.transitionAnalysis?.intro, 80);
-      staged.probeOutcome = staged.intro.length ? 'provided' : 'not-attempted';
-      staged.probeSampleCount = 0;
-      const currentSource = getCurrentSource();
-      staged.outro = authorizedTransitionStream(currentSource)
-        ? trustedWindows(currentSource.transitionAnalysis?.outro, earlyOnline ? 240 : 120) : [];
-      staged.liveTail = [];
-      staged.captureEligible = (earlyOnline || !staged.outro.length) && authorizedTransitionStream(currentSource);
-      staged.liveSpectrum = [];
-      const origin = new URL(source.url).origin;
-      let corsPending = (!earlyOnline || canMix()) && Boolean(canCapture(element)) && !corsRejectedOrigins.has(origin);
+      if (!overlapSeconds) prepareAnalysis(staged);
+      const origin = proxy ? undefined : new URL(source.url).origin;
+      let corsPending = !overlapSeconds && !proxy && (!earlyOnline || canMix()) && Boolean(canCapture(element)) && !corsRejectedOrigins.has(origin);
       const plainStream = () => {
         if (!corsPending || !valid(staged)) return false;
         corsPending = false;
@@ -508,16 +553,22 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
           if (element.error.code !== 4 || !plainStream()) expire('media-error');
           return;
         }
-        if (element.readyState >= 1) {
+        if (element.readyState >= 1 && Number.isFinite(element.duration) && element.duration > 0) {
           corsPending = false;
-          if (!durationMatches(Number(source.duration), element.duration)) {
+          if (!matchesStandbyDuration(staged)) {
             if (staged.manual) return staged.manual.fail(new Error('Standby duration changed'));
             return expire('duration-mismatch');
           }
+          if (proxy && !staged.manual) clearTimeout(staged.timeout);
         }
         const bufferedSeconds = bufferedThrough(element, 0, 18);
+        if (proxy && element.paused && !staged.starting && !staged.manual && !(overlapSeconds && canMix() && staged.requestedBuffer)
+            && bufferedSeconds >= (staged.mobile ? NEXT_BUFFER_SECONDS : STANDBY_BUFFER_SECONDS)) {
+          // Hint only. The browser controls byte ranges and may read ahead.
+          element.preload = 'metadata';
+        }
         if (!staged.ready && bufferedSeconds >= (earlyOnline ? NEXT_BUFFER_SECONDS : MIN_OVERLAP + BUFFER_PADDING)) {
-          clearTimeout(staged.timeout);
+          if (!staged.manual) clearTimeout(staged.timeout);
           staged.ready = true;
           lastReadySeconds = (performance.now() - started) / 1000;
           staged.diagnostics?.record('transition-ready', { durationMs: Math.round(lastReadySeconds * 1000),
@@ -529,13 +580,14 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
         element.addEventListener(event, ready, options);
       }
       element.addEventListener('waiting', () => {
-        if (staged.manual && element.readyState < 3) staged.manual.fail(new DOMException('Standby stalled', 'NetworkError'));
-        else if (staged.started) expire('standby-stalled');
+        if (staged.manual && element.readyState < 3 && !(staged.proxy && !staged.started)) {
+          staged.manual.fail(new DOMException('Standby stalled', 'NetworkError'));
+        } else if (staged.started) expire('standby-stalled');
       }, options);
       staged.timeout = setTimeout(() => expire('buffer-timeout'), ONLINE_BUFFER_TIMEOUT_MS);
       staged.mediaStarted = performance.now();
       element.muted = levels().muted;
-      element.preload = 'auto';
+      element.preload = proxy ? 'metadata' : 'auto';
       // A CORS response can be captured in a later overlap after promotion.
       // Keep permission-eligible providers playable when they disallow CORS.
       element.crossOrigin = corsPending ? 'anonymous' : null;
@@ -578,7 +630,7 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
     return true;
   }
   function currentTail(staged, remaining) {
-    const windowSeconds = earlyOnline ? 12 : 6;
+    const windowSeconds = earlyOnline ? TAIL_WINDOW : 6;
     if (staged.captureEligible && !staged.captureAttempted && (!earlyOnline || remaining <= windowSeconds)) {
       staged.captureAttempted = true;
       staged.capture = captureEnergy(audio, undefined, earlyOnline);
@@ -677,6 +729,7 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
   }
   function start(staged, seek, outgoing) {
     staged.starting = true;
+    staged.element.preload = 'auto';
     if (seek > 0) staged.element.currentTime = seek;
     staged.playAt = staged.element.currentTime;
     function failed() {
@@ -689,7 +742,7 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
       Promise.resolve(staged.element.play()).then(() => {
         if (mix !== staged || staged.manual) return;
         if (!valid(staged)) { cancel(); return; }
-        if (adaptiveOnline && staged.online) {
+        if (adaptiveOnline && (staged.online || earlyOnline)) {
           staged.playAccepted = true;
           animate(outgoing);
         } else {
@@ -699,10 +752,47 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
       }, failed);
     } catch { failed(); }
   }
-  function onlineTick(staged, remaining, outgoing) {
+  // Use media clocks, including for files with loud endings or silent intros.
+  // Short recordings need room for both their incoming and outgoing fades.
+  function fixedTick(staged, remaining, outgoing) {
+    const { element } = staged;
+    if (!element || element.readyState < 1 || !Number.isFinite(element.duration) || element.duration <= 0) return;
+    if (!matchesStandbyDuration(staged)) { cancel(); return; }
+    const target = Math.min(overlapSeconds(), audio.duration / 2, element.duration / 2);
+    if (remaining > target + 0.5) return;
+    if (remaining > 0) animate(outgoing);
+    if (remaining > target || element.seeking) return;
+    const ramp = Math.min(fadeSeconds(), target, remaining);
+    if (!canOverlap(ramp)) {
+      if (staged.starting) cancel();
+      return;
+    }
+    if (!staged.starting) {
+      // A metadata-only Android decoder can stay suspended until play().
+      if (remaining >= MIN_OVERLAP) start(staged, 0, outgoing);
+      return;
+    }
+    if (!staged.playAccepted || element.readyState < 3 || element.currentTime <= staged.playAt) return;
+    if (!staged.started) {
+      staged.started = true;
+      staged.startedAt = audio.currentTime;
+      // Start both clocks only when the incoming decoder actually advances.
+      staged.seconds = Math.max(MIN_OVERLAP, ramp);
+      staged.mixAt = element.currentTime;
+      staged.diagnostics?.record('transition-start', { targetSeconds: target, overlapSeconds: staged.seconds,
+        bufferedSeconds: bufferedThrough(element, element.currentTime, 18) });
+    }
+    const elapsed = Math.min(audio.currentTime - staged.startedAt, element.currentTime - staged.mixAt);
+    const progress = Math.max(0, Math.min(1, elapsed / staged.seconds));
+    apply(1 - progress, progress);
+    // Retire the outgoing decoder immediately, even if its file has a long tail.
+    if (progress >= 1 || remaining <= 0) complete();
+  }
+  function adaptiveTick(staged, remaining, outgoing) {
     const { element } = staged;
     if (!element || staged.manual) return;
-    if (element.readyState >= 1 && !durationMatches(Number(staged.source.duration), element.duration)) {
+    if (element.readyState >= 1 && !(Number.isFinite(element.duration) && element.duration > 0)) return;
+    if (element.readyState >= 1 && !matchesStandbyDuration(staged)) {
       cancel();
       return;
     }
@@ -713,8 +803,9 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
     }
     const tail = currentTail(staged, remaining);
     const incoming = element.currentTime;
-    const buffered = bufferedThrough(element, incoming, 18);
-    if ((!earlyOnline || remaining <= prepSeconds()) && probeIntro(staged, remaining, buffered)) {
+    const buffered = staged.local && element.readyState >= 3
+      ? element.duration - Math.max(staged.lead, incoming) : bufferedThrough(element, incoming, 18);
+    if (!staged.lead && (!earlyOnline || remaining <= prepSeconds()) && probeIntro(staged, remaining, buffered)) {
       animate(outgoing);
       return;
     }
@@ -723,8 +814,15 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
       staged.repeatAt = audio.currentTime;
       staged.repeatedPhraseSeconds = outroRepetition(staged.liveSpectrum);
     }
-    const target = adaptiveOverlap(tail, staged.intro, staged.repeatedPhraseSeconds);
+    const faded = earlyOnline && remaining <= LONG_OVERLAP && element.duration >= LONG_OVERLAP * 2
+      && buffered >= remaining + BUFFER_PADDING && hasFadedOutro(tail, staged.intro);
+    const target = faded ? LONG_OVERLAP : Math.max(earlyOnline ? ANDROID_OVERLAP : 0,
+      adaptiveOverlap(tail, staged.intro, staged.repeatedPhraseSeconds));
     if (staged.started || (staged.playAccepted && incoming > staged.playAt)) {
+      if (!staged.started && staged.proxy && remaining > 0 && buffered < remaining + BUFFER_PADDING) {
+        animate(outgoing);
+        return;
+      }
       if (!canOverlap(Math.max(0, remaining)) || (remaining > 0 && buffered < remaining + BUFFER_PADDING)) {
         cancel();
         return;
@@ -748,26 +846,49 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
       else animate(outgoing);
       return;
     }
+    // Android may keep a metadata-preloaded decoder suspended until play().
+    // Start it silently and wait for its clock and buffer before fading.
+    const suspended = staged.proxy && element.readyState >= 1 && element.readyState < 3;
     if (remaining >= MIN_OVERLAP && remaining <= target && !staged.starting && !element.seeking
-        && buffered >= Math.max(earlyOnline ? NEXT_BUFFER_SECONDS : 0, remaining + BUFFER_PADDING) && canOverlap(remaining)) {
+        && (suspended || buffered >= remaining + BUFFER_PADDING) && canOverlap(remaining)) {
       staged.overlapAnalysis = {
         targetSeconds: target, probeOutcome: staged.probeOutcome, probeSampleCount: staged.probeSampleCount,
         introSampleCount: staged.intro.length, outroSampleCount: tail.length,
         outroCapturedCount: staged.liveTail.length,
         outroNonzeroCount: staged.liveTail.filter(level => level > 0).length
       };
-      start(staged, 0, outgoing);
+      start(staged, staged.lead, outgoing);
     }
-    if (remaining > 0 && remaining <= (earlyOnline ? 12 : 6)) animate(outgoing);
+    if (remaining > 0 && remaining <= (earlyOnline ? TAIL_WINDOW : 6)) animate(outgoing);
+  }
+  function seeking() {
+    // Scrubbing the active decoder does not change the queued recording.
+    // Keep an untouched proxy reservation, never an in-progress crossfade.
+    if (earlyOnline && mix?.proxy && valid(mix) && mix.element?.paused && !mix.manual
+        && !mix.starting && !mix.probe && !mix.capture && !mix.rewinding) {
+      stopFrame();
+      stableStart = undefined;
+      return;
+    }
+    cancel();
   }
   function tick(outgoing) {
     const next = getNext();
+    // At natural end the browser may set paused a frame before dispatching
+    // ended. Keep the reservation for the repeat/sleep decision in playNext.
+    if (earlyOnline && audio.ended) return;
+    if (mix?.manual) {
+      if (!valid(mix)) cancel();
+      else if (mix.started) finishSkip(mix);
+      return;
+    }
     if (fadeStart !== undefined && !audio.paused && Number.isFinite(audio.currentTime)) {
       const gain = Math.min(1, Math.max(0, (audio.currentTime - fadeStart) / FADE_SECONDS));
       apply(gain);
       if (gain >= 1) fadeStart = undefined;
       else animate(outgoing);
     }
+    if (audio.seeking && !audio.paused) return seeking();
     if (!next || !audio.standby || audio.paused || audio.seeking || audio.readyState < 3
         || !Number.isFinite(audio.duration) || !Number.isFinite(audio.currentTime)) {
       if (mix || fadingOut) cancel();
@@ -775,22 +896,21 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
     }
     const remaining = audio.duration - audio.currentTime;
     if (mix && !valid(mix)) cancel();
-    if (mix?.manual) return;
-    const localWindow = MAX_SILENCE + MIX_SECONDS + 2;
+    const localWindow = overlapSeconds && canMix() ? overlapSeconds() + 3 : MAX_SILENCE + MIX_SECONDS + 2;
     const mixing = canMix();
     const onlineLoader = earlyOnline ? loadRecordingCandidate || (!isChart(next) && loadOnline) : loadOnline;
-    const onlineWindow = onlineLoader && onlineAllowed()
+    const onlineWindow = onlineLoader && next.sourceType !== 'device' && onlineAllowed()
       ? (adaptiveOnline ? prepSeconds() : LEGACY_ONLINE_PREP_SECONDS) : 0;
     if (!adaptiveOnline && mix?.online && remaining > LEGACY_ONLINE_PREP_SECONDS) cancel();
     let early = false;
-    if (earlyOnline && !outgoing && onlineWindow && canPrepare(next)) {
+    if (earlyOnline && canPrepare(next)) {
       if (stableStart === undefined || audio.currentTime < stableStart) stableStart = audio.currentTime;
       const buffered = bufferedThrough(audio, audio.currentTime, CURRENT_BUFFER_SECONDS);
-      early = remaining > SHORT_OVERLAP && buffered >= Math.min(CURRENT_BUFFER_SECONDS, remaining)
+      early = remaining > SHORT_OVERLAP && (outgoing || buffered >= Math.min(CURRENT_BUFFER_SECONDS, remaining))
         && ((audio.currentTime - stableStart >= EARLY_STABLE_SECONDS && remaining >= CURRENT_BUFFER_SECONDS)
-          || remaining <= onlineWindow);
+          || remaining <= Math.max(localWindow, onlineWindow));
     } else stableStart = undefined;
-    const late = mixing && remaining <= Math.max(localWindow, outgoing ? 0 : onlineWindow);
+    const late = mixing && remaining <= Math.max(localWindow, outgoing && !overlapSeconds ? 0 : onlineWindow);
     if (!late && !early) {
       if (adaptiveOnline && mix && !mix.speculative) cancel();
       return;
@@ -798,21 +918,27 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
     if (!mix && blockedNext !== next && (late || triedOnline !== next)) {
       prepare(next, outgoing, early && triedOnline !== next);
     }
-    if (early && remaining <= onlineWindow && mix?.nextCandidate?.expiresAt <= performance.now()) {
+    if (early && !mix?.element && remaining <= onlineWindow && mix?.nextCandidate?.expiresAt <= performance.now()) {
       mix.nextCandidate = undefined;
-      prepareMetadata(mix);
+      void prepareMetadata(mix);
+    }
+    if (mix?.missingLocal && !mix.online && triedOnline !== next && onlineWindow
+        && (early || remaining <= onlineWindow) && remaining > (adaptiveOnline ? SHORT_OVERLAP : MIX_SECONDS)
+        && (!earlyOnline || early || (overlapSeconds && late && canPrepare(next)))) prepareOnline(mix);
+    // Warm only the proxy decoder metadata during most of the song.
+    // Request playback data once, close to the end, even with mixing off.
+    if (mix?.proxy && mix.element && (!mix.ready || (overlapSeconds && mixing)) && !mix.requestedBuffer && remaining <= onlineWindow) {
+      mix.requestedBuffer = true;
+      mix.element.preload = 'auto';
     }
     if (!mixing) return;
-    if (late && mix?.local && !mix.localStarted) prepareLocal(mix, outgoing);
-    if (mix?.missingLocal && !mix.online && triedOnline !== next && onlineWindow
-        && remaining <= onlineWindow && remaining > (adaptiveOnline ? SHORT_OVERLAP : MIX_SECONDS)
-        && (!earlyOnline || early)) prepareOnline(mix);
     if (mix?.element?.error || (mix?.started && (mix.element.ended || mix.element.paused || mix.element.readyState < 3))) {
       blockedNext = next;
       cancel();
     }
-    if (mix?.online && adaptiveOnline) {
-      onlineTick(mix, remaining, outgoing);
+    if (adaptiveOnline && (mix?.online || (earlyOnline && mix?.local))) {
+      if (overlapSeconds) fixedTick(mix, Math.max(0, remaining), outgoing);
+      else adaptiveTick(mix, Math.max(0, remaining - mix.tail), outgoing);
       return;
     }
     if (mix?.online && mix.element?.readyState >= 1
@@ -831,18 +957,30 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
         return;
       }
     }
-    if ((!adaptiveOnline || (outgoing && triedOnline !== next))
+    if (!adaptiveOnline
         && !mix?.starting && remaining <= FADE_SECONDS && remaining > 0) {
       fadingOut = true;
       apply(remaining / FADE_SECONDS);
       animate(outgoing);
     }
   }
+  function finishSkip(staged) {
+    const elapsed = staged.element.currentTime;
+    if (canMix() && !audio.paused && !audio.ended && elapsed < SKIP_FADE_SECONDS && globalThis.requestAnimationFrame) {
+      // Follow the incoming media clock so a stalled decoder never fades
+      // out the currently audible track.
+      const gain = Math.max(0, elapsed / SKIP_FADE_SECONDS);
+      apply(1 - gain, gain);
+      animate();
+      return;
+    }
+    if (!complete()) staged.manual.fail(new DOMException('Standby is not playable', 'NetworkError'));
+  }
   function playPrepared(next, onFailure) {
     const staged = mix;
     if (!staged || staged.next !== next || !valid(staged)) return false;
     if (staged.manual) return true;
-    if (!staged.online || !staged.element) return false;
+    if (!staged.element || (!staged.online && !staged.local)) return false;
     if (staged.started && canMix() && complete()) return true;
     const { element } = staged;
     stopFrame();
@@ -850,9 +988,10 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
     if (staged.starting || !element.paused) element.pause();
     try { if (element.currentTime !== 0) element.currentTime = 0; }
     catch { return false; }
-    if (element.error || element.currentTime !== 0
-        || !durationMatches(Number(staged.source.duration), element.duration)
-        || bufferedThrough(element, 0, NEXT_BUFFER_SECONDS) < NEXT_BUFFER_SECONDS) return false;
+    const buffered = bufferedThrough(element, 0, NEXT_BUFFER_SECONDS);
+    if (element.error || element.readyState < (staged.proxy ? 1 : 3)
+        || element.currentTime !== 0 || !matchesStandbyDuration(staged)
+        || (staged.online && !staged.proxy && buffered < NEXT_BUFFER_SECONDS)) return false;
     const manual = { fail(error) {
       if (mix !== staged) return;
       if (!valid(staged)) { cancel(); return; }
@@ -862,19 +1001,20 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
       onFailure(error, source);
     } };
     staged.manual = manual;
+    element.preload = 'auto';
     staged.started = false;
     staged.startedAt = audio.currentTime;
     apply(1);
     clearTimeout(staged.timeout);
     staged.timeout = setTimeout(() => manual.fail(new DOMException('Standby play timed out', 'TimeoutError')),
       READY_PLAY_TIMEOUT_MS);
-    staged.diagnostics?.record('transition-play-request', { bufferedSeconds: NEXT_BUFFER_SECONDS });
+    staged.diagnostics?.record('transition-play-request', { bufferedSeconds: buffered });
     try {
       Promise.resolve(element.play()).then(() => {
         if (mix !== staged) return;
         if (!valid(staged)) { cancel(); return; }
         staged.started = true;
-        if (!complete()) manual.fail(new DOMException('Standby is not playable', 'NetworkError'));
+        finishSkip(staged);
       }, manual.fail);
     } catch (error) { manual.fail(error); }
     return true;
@@ -882,7 +1022,12 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
   return {
     tick,
     cancel,
-    pendingHandoff() { return Boolean(mix?.manual && valid(mix)); },
+    seeking,
+    pendingHandoff() {
+      if (!mix?.manual || !valid(mix)) return false;
+      if (audio.ended && mix.started) finishSkip(mix);
+      return true;
+    },
     nextCandidate(next) { return mix?.next === next && valid(mix) ? mix.nextCandidate : undefined; },
     playPrepared,
     networkChanged() { if ((mix?.online || mix?.speculative) && (earlyOnline || !onlineAllowed())) cancel(); },
@@ -901,11 +1046,8 @@ export function createSmoothPlayback({ audio, settings, getNext, loadLocal, load
       fadeStart = audio.currentTime;
       apply(0);
     },
-    volumeChanged(outgoing) {
-      const next = getNext();
-      if (!next) { cancel(); apply(1); }
-      else if (!mix && fadeStart === undefined) apply(1);
-      else tick(outgoing);
-    }
+    // A prepared, paused standby can exist for the entire song. Master
+    // volume changes must apply immediately, independently of decoder ticks.
+    volumeChanged() { apply(primary, secondary); }
   };
 }

@@ -43,7 +43,13 @@ def observe_response(category, response):
     if type(observed) is not int or not 0 <= observed <= _LIMIT:
         return
     with _LOCK:
-        _BYTES[category] = min(_LIMIT, _BYTES.get(category, 0) + observed)
+        # A paced stream reports progress before it closes. The final sample
+        # includes unread-at-last-check bytes only, including on disconnect.
+        previous = getattr(response, '_musicy_observed', 0)
+        if observed < previous:
+            return
+        response._musicy_observed = observed
+        _BYTES[category] = min(_LIMIT, _BYTES.get(category, 0) + observed - previous)
 
 
 def snapshot():

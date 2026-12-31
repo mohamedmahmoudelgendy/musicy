@@ -626,9 +626,20 @@
     align-items: center;
     justify-content: flex-start;
     gap: 8px;
+    direction: ltr;
+  }
+
+  .mobile-player-dialog .volume-step.icon-btn,
+  .mobile-player-dialog #muteBtn {
+    display: inline-flex;
+    width: 44px;
+    height: 44px;
+    font-size: 1.25rem;
+    touch-action: manipulation;
   }
 
   .mobile-player-dialog .volume-slider {
+    height: 44px;
     --primary: var(--accent);
     flex: 1;
     width: auto;
@@ -761,6 +772,8 @@
 .genre-playlist {
   margin: 18px 0;
 }
+
+.genre-playlist > .song-card { margin-top: 8px; }
 
 .genre-playlist > h3 {
   display: inline-block;
@@ -906,7 +919,7 @@
 }
 .alpha-chart-art[data-chart-region="EG"] { background: radial-gradient(circle at 80% 20%,#84653d,transparent 67%),#242537; }
 .alpha-chart-art[data-chart-region="explore"] { background: radial-gradient(circle at 80% 20%,#735997,transparent 67%),#242537; }
-.alpha-chart-art img, .chart-row-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.alpha-chart-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .alpha-chart-art img { position: absolute; inset: 0; border-radius: inherit; }
 .chart-cover-icon {
   width: 42%; height: 42%; display: flex; align-items: end; justify-content: center;
@@ -939,16 +952,6 @@ img.artwork-empty { visibility: hidden; }
 .chart-status-bar p { margin: 0; font-size: .84rem; }
 .chart-status-bar button { min-height: 44px; }
 .chart-metadata-list { list-style: none; margin: 0; padding: 0; }
-.chart-metadata-row {
-  display: grid;
-  grid-template-columns: var(--collection-rank-width) var(--collection-row-art) minmax(0, 1fr) 44px 44px;
-  gap: var(--collection-row-gap);
-  align-items: center;
-  min-height: 60px;
-  padding: 6px;
-  border-radius: 10px;
-}
-.chart-metadata-row:hover { background: var(--bg-hover); }
 button.collection-play { display: inline-flex; align-items: center; justify-content: center; width: 56px; min-width: 56px; height: 56px; min-height: 56px; padding: 0; border-radius: 50%; flex-shrink: 0; }
 button.collection-play .ui-icon { width: 27px; height: 27px; }
 button.collection-tool { display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; flex-shrink: 0; }
@@ -956,26 +959,21 @@ button.collection-tool .ui-icon { width: 24px; height: 24px; }
 button.collection-tool[aria-pressed="true"] { color: var(--accent); position: relative; }
 button.collection-tool[aria-pressed="true"]::after { content: ''; position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
 .collection-toolbar [aria-pressed="true"], #playerShuffleBtn[aria-pressed="true"], #shuffleQueueBtn[aria-pressed="true"], #mobileShuffleBtn[aria-pressed="true"], [data-list-shuffle][aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
-.chart-metadata-row .chart-row-action { width: 44px; height: 44px; min-width: 44px; }
 .chart-choice-dialog { max-width: min(92vw, 480px); max-height: 80vh; overflow: auto; padding: 20px; color: var(--text); background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px; }
 .chart-choice-dialog button { display: block; width: 100%; margin: 8px 0; white-space: normal; }
-.chart-row-cover { display: block; aspect-ratio: 1; overflow: hidden; border-radius: 6px; background: var(--bg-elevated); }
-.chart-track-info { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-.chart-track-info small { color: var(--text-muted); }
 .chart-row-status:empty { display: none; }
 .chart-row-status:not(:empty) { color: var(--accent); }
-.chart-metadata-row.playback-current, #playlistTracksList .track-row.playback-current, .queue-item.playback-current {
+.song-card.playback-current {
   background: linear-gradient(to right, color-mix(in srgb, var(--accent) 20%, var(--bg-surface)) var(--playback-progress, 0%), var(--bg-surface) var(--playback-progress, 0%));
   box-shadow: inset 3px 0 var(--accent);
 }
-:dir(rtl) :is(.chart-metadata-row, #playlistTracksList .track-row, .queue-item).playback-current {
+:dir(rtl) .song-card.playback-current {
   background: linear-gradient(to left, color-mix(in srgb, var(--accent) 20%, var(--bg-surface)) var(--playback-progress, 0%), var(--bg-surface) var(--playback-progress, 0%));
   box-shadow: inset -3px 0 var(--accent);
 }
-.playback-current .chart-track-info strong, .playback-current .row-title, .playback-current .queue-title,
+.playback-current .row-title, .playback-current .queue-title,
 .playback-row-status { color: var(--accent); }
 .playback-row-status:empty { display: none; }
-.chart-track-info .chart-track-source { font-size: .72rem; }
 
 /* Home collection artwork and shortcuts */
 #viewHome .mobile-home-tiles { gap: 10px; }

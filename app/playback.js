@@ -1,9 +1,9 @@
 import { androidAdaptivePlayback, createSmoothPlayback } from './smooth-playback.js';
-import { playbackPreference } from './playback-preferences.js';
+import { fadeSeconds, overlapSeconds, playbackPreference } from './playback-preferences.js';
 import { combineSignals, waitForAbortable, withTimeout } from './abort.js';
 import { isCatalogTrack } from './catalog.js';
 import { isChartReference } from './chart-actions.js';
-import { networkMode, onlineTransitionAllowed, playbackNetworkAvailable } from './network-policy.js';
+import { mobileStandbyAllowed, networkMode, onlineTransitionAllowed, playbackNetworkAvailable } from './network-policy.js';
 import { nativePlaybackCheckpoint, releaseNativePlayback } from './local-playback.js';
 import { playbackDiagnostics } from './playback-diagnostics.js';
 import { ensureQueueUids, insertPlayNextOrder, makeQueueEntry, matchesPlaylistOccurrence, moveShuffleOccurrence,
@@ -29,6 +29,7 @@ export class Playback {
   #objectUrl;
   #smooth;
   #adaptiveAndroid;
+  #seekingPath;
   #pendingRestore = 0;
   get shuffleActive() { return Array.isArray(this.#state.shuffleOrder); }
   get canShuffleUpcoming() { return this.#state.queue.length - Math.max(0, this.#state.currentIndex + 1) >= 2; }
@@ -66,12 +67,42 @@ export class Playback {
   }
 
   notifyPlaybackState(reason) {
+    if (this.#adaptiveAndroid && (reason === 'seeking' || reason === 'seeked')) {
+      this.#updateSeekPriority(reason === 'seeking');
+    }
     if (reason === 'timeupdate' && this.#status === 'playing' && !this.#audio.ended) {
       this.#smooth.tick(this.#attempt?.details?.blob);
-    } else if (['seeking', 'pause', 'waiting', 'stalled'].includes(reason) && !this.#audio.ended) this.#smooth.cancel();
+    } else if (reason === 'seeking' || (reason === 'waiting' && this.#audio.seeking)) {
+      this.beginSeek();
+    } else if (['pause', 'waiting', 'stalled'].includes(reason) && !this.#audio.ended
+        && !(reason === 'stalled' && this.#adaptiveAndroid && this.#audio.readyState >= 3)) this.#smooth.cancel();
     globalThis.document?.dispatchEvent(new CustomEvent('musicy-playback-state', {
       detail: Object.freeze({ ...this.snapshot, reason })
     }));
+  }
+
+  beginSeek() { this.#smooth.seeking(); }
+
+  #updateSeekPriority(seeking) {
+    // A nearby seek may reuse an already open HTTP range. Ask only the
+    // local proxy to wake that stream. The decoder still chooses the offset.
+    let path = this.#seekingPath;
+    if (seeking) {
+      if (!this.#audio.src || !globalThis.location?.origin) return;
+      const url = new URL(this.#audio.src, location.href);
+      if (url.origin !== location.origin || !(url.pathname.startsWith('/api/youtube-audio/')
+          || url.pathname === '/api/audio-file')) return;
+      const { buffered, currentTime } = this.#audio;
+      for (let i = 0; i < buffered?.length; i++) {
+        if (buffered.start(i) <= currentTime && buffered.end(i) >= currentTime + 1) return;
+      }
+      path = url.pathname + url.search;
+    }
+    if (!path) return;
+    this.#seekingPath = seeking ? path : undefined;
+    fetch('/api/local-seek/' + (seeking ? 'start' : 'end'), {
+      method: 'POST', headers: { 'X-Musicy-Audio': path }, cache: 'no-store'
+    }).catch(() => {});
   }
 
   handleAudioError() {
@@ -118,7 +149,7 @@ export class Playback {
     this.#timeoutSignal = timeoutSignal;
     this.#adaptiveAndroid = adaptiveAndroid;
     this.#smooth = createSmoothPlayback({
-      audio, settings: () => state, adaptiveOnline: adaptiveAndroid, earlyOnline: adaptiveAndroid,
+      audio, settings: () => state, adaptiveOnline: true, earlyOnline: true, overlapSeconds, fadeSeconds,
       getNext: () => {
         if (!this.#canPrepareNext() || (!adaptiveAndroid && !this.#canSmooth())) return;
         const next = state.queue[this.nextTrackIndex()];
@@ -135,11 +166,13 @@ export class Playback {
       loadOnline: loadTransitionStream,
       loadRecordingCandidate,
       isChart: track => Boolean(track.chartOrigin || isChartReference(track)),
-      onlineAllowed: () => onlineTransitionAllowed() && (!adaptiveAndroid || this.#preparationPrivacyAllowed()),
+      onlineAllowed: () => this.#preparationPrivacyAllowed() && (onlineTransitionAllowed()
+        || (adaptiveAndroid && loadRecordingCandidate && mobileStandbyAllowed()
+          && /^yt-[\w-]{11}$/.test(state.queue[this.nextTrackIndex()]?.id))),
       getCurrent: () => adaptiveAndroid ? this.#attempt?.run : undefined,
       getCurrentSource: () => this.#attempt?.run?.selected,
       canMix: () => this.#canSmooth(),
-      canPrepare: track => track.sourceType !== 'device' && this.#attempt?.run?.started && !this.#isSleepDue(5),
+      canPrepare: () => this.#attempt?.run?.started && !this.#isSleepDue(5),
       canOverlap: seconds => !this.#isSleepDue(seconds),
       diagnostics: () => this.#attempt?.diagnostics,
       onHandoff: (track, details, url, source) => this.#finishOverlap(track, details, url, source)
@@ -165,7 +198,7 @@ export class Playback {
   #isSleepDue(overlapSeconds) {
     const sleep = this.#sleepSetting?.();
     const rate = this.#audio.playbackRate > 0 ? this.#audio.playbackRate : 1;
-    const lookahead = this.#adaptiveAndroid ? overlapSeconds * 1000 / rate : 2500;
+    const lookahead = overlapSeconds * 1000 / rate;
     return sleep?.option === 'track' || (sleep?.deadline > 0 && sleep.deadline <= Date.now() + lookahead);
   }
 
@@ -173,7 +206,7 @@ export class Playback {
 
   transitionPreferenceChanged() { this.#smooth.preferenceChanged(); }
 
-  transitionSettingsChanged() { if (this.#adaptiveAndroid) this.#smooth.settingsChanged(); }
+  transitionSettingsChanged() { this.#smooth.settingsChanged(); }
 
   transitionNetworkChanged() {
     this.#smooth.networkChanged();
@@ -182,7 +215,11 @@ export class Playback {
     }
   }
 
-  updatePlaybackVolume() { this.#smooth.volumeChanged(this.#attempt?.details?.blob); }
+  updatePlaybackVolume() {
+    this.#smooth.volumeChanged();
+    const { muted, volume } = this.#state;
+    globalThis.window?.MusicyLocalPlayback?.setVolume?.(muted ? 0 : volume);
+  }
 
   #finishOverlap(item, localDetails, url, source) {
     const index = this.nextTrackIndex();
@@ -196,6 +233,7 @@ export class Playback {
     this.#attempt.details = details;
     this.#attempt.run = { started: true, controller: new AbortController(), source: this.#audio.src, selected: source };
     if (this.#adaptiveAndroid && source) {
+      this.#attempt.fromStandby = true;
       this.#attempt.firstPlaying = true;
       this.#attempt.diagnostics?.record('playing', { phase: 'standby' });
     }
@@ -227,6 +265,7 @@ export class Playback {
   }
 
   #cancelTrackLoad() {
+    if (this.#seekingPath) this.#updateSeekPriority(false);
     this.#smooth?.reset();
     this.#attempt?.controller.abort();
     this.#attempt?.run?.controller.abort();
@@ -571,9 +610,17 @@ export class Playback {
       }
     } else {
       if (attempt.deadline?.aborted) attempt.details?.invalidateTemporary?.();
-      const fallback = !attempt.deadline?.aborted && run.source
+      // A promoted decoder has no live foreground candidate iterator. On
+      // failure build it lazily, preserving position, retry budget and listen.
+      const resolveAgain = attempt.fromStandby && run.selected && !attempt.deadline?.aborted;
+      if (resolveAgain) {
+        attempt.fromStandby = false;
+        attempt.selectedAt = performance.now();
+        attempt.preparedFailure = { source: run.selected, error };
+      }
+      const fallback = !resolveAgain && !attempt.deadline?.aborted && run.source
         && recoverRecordingSource(attempt.details, run.selected, error);
-      if (fallback) {
+      if (resolveAgain || fallback) {
         const time = this.#audio.currentTime || run.restoreTime || 0;
         attempt.diagnostics?.record('retry');
         this.#status = 'loading';
@@ -717,7 +764,7 @@ export class Playback {
             this.#state.currentIndex = trimQueueHistory(this.#state.queue, next, this.#state.repeatMode);
             this.restoreSelection();
             if (error?.name === 'NotAllowedError') this.#view.showPlaybackSource(error.message);
-          } else void this.#selectAndPlay(next, 0, new Set(), fadeIn, metadata, { error, source, selectedAt });
+          } else void this.#selectAndPlay(next, 0, new Set(), fadeIn, metadata, source && { error, source, selectedAt });
         })) return;
       }
       void this.#selectAndPlay(next, 0, new Set(), fadeIn, metadata);

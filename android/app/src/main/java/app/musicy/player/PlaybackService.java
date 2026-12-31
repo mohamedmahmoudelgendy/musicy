@@ -98,6 +98,12 @@ public final class PlaybackService extends Service {
 
     static boolean isActive() { return active; }
 
+    static void setPlaybackVolume(float gain) {
+        if (!active || running == null || yieldingToWeb) return;
+        running.volume = gain;
+        if (running.prepared && running.player != null) running.player.setVolume(gain, gain);
+    }
+
     static void yieldToWeb(Context context) {
         yieldingToWeb = true;
         takeCheckpoint(context);
@@ -234,6 +240,7 @@ public final class PlaybackService extends Service {
             loading.setOnPreparedListener(value -> {
                 if (player != value) return;
                 prepared = true;
+                value.setVolume(volume, volume);
                 if (position > 0 && position < value.getDuration()) value.seekTo((int) position);
                 if (playWhenReady) play();
                 else publish(PlaybackState.STATE_PAUSED);

@@ -166,6 +166,13 @@ public final class LocalPlaybackBridge implements AutoCloseable {
     }
 
     @JavascriptInterface
+    public synchronized void setVolume(double value) {
+        if (closed || !trustedPage.getAsBoolean() || !Double.isFinite(value) || !PlaybackService.isActive()) return;
+        float gain = (float) Math.min(1, Math.max(0, value));
+        activity.runOnUiThread(() -> PlaybackService.setPlaybackVolume(gain));
+    }
+
+    @JavascriptInterface
     public synchronized void clearPending() {
         discard();
         delete(staged);

@@ -43,11 +43,13 @@ export function mountPlayerShell() {
 
       <div class="player-extras">
         <button type="button" class="icon-btn desktop-queue-toggle" id="toggleQueueBtn" aria-controls="queueSidebar" aria-expanded="true" title="Toggle queue panel" aria-label="Toggle queue panel" data-icon="queue"></button>
-        <button type="button" class="icon-btn" id="muteBtn" title="Mute / Unmute" aria-label="Toggle mute">
+        <button type="button" class="icon-btn" id="muteBtn" title="Mute / Unmute" aria-label="Toggle mute" data-label="Toggle mute" data-tooltip="Toggle mute">
           <span id="volIconHigh" data-icon="volume-on"></span>
           <span id="volIconMute" data-icon="volume-off" hidden></span>
         </button>
-        <input type="range" id="volumeSlider" class="volume-slider" min="0" max="1" step="0.01" value="0.85" aria-label="Volume" />
+        <button type="button" class="icon-btn volume-step" id="volumeDownBtn" aria-label="Volume down" data-label="Volume down">−</button>
+        <input type="range" id="volumeSlider" dir="ltr" data-label="Volume" class="volume-slider" min="0" max="1" step="0.01" value="0.85" aria-label="Volume" />
+        <button type="button" class="icon-btn volume-step" id="volumeUpBtn" aria-label="Volume up" data-label="Volume up">+</button>
         <button type="button" class="icon-btn" id="fullscreenBtn" title="Enter full screen" aria-label="Enter full screen" data-icon="maximize" hidden></button>
       </div>
       <progress class="mobile-player-progress" id="mobilePlayerProgress" max="1" value="0" aria-hidden="true"></progress>

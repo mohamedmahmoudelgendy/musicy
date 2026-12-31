@@ -34,7 +34,11 @@ export function createSearchTrackRow({ buildTrackRow, openCollection, getCatalog
       ? { id: track.albumId, title: albumName, artworkUrl: track.artworkUrl }
       : undefined;
     sub.replaceChildren();
-    if (artistName) sub.append(credit(artistName, 'artist', artist, openCollection));
+    if (artistName) {
+      const name = credit(artistName, 'artist', artist, openCollection);
+      if (sub.classList.contains('queue-sub')) name.classList.add('queue-artist');
+      sub.append(name);
+    }
     if (albumName) sub.append(credit(albumName, 'album', album, openCollection));
     for (const source of metadataSources(track)) appendSourceBadge(sub, source);
     if (loaded || !isAlbumatyTrack(track) || (artist && (album || track.creditsChecked))) return;
