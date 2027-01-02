@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 final class UpdateDownloads {
     private static final String MIME = "application/vnd.android.package-archive";
     private static final Pattern ASSET = Pattern.compile(
-        "^https://github[.]com/mohamedmahmoudelgendy/musicy/releases/download/android-v([1-9][0-9]{0,8})/Musicy-android[.]apk$");
+        "^https://github[.]com/mohamedmahmoudelgendy/musicy-releases/releases/download/android-v([1-9][0-9]{0,8})/Musicy-android[.]apk$");
     private static final Pattern FILE = Pattern.compile("^Musicy-[0-9]+-[0-9]+[.]apk$");
     private static final long MAX_APK_BYTES = 512L * 1024 * 1024;
 

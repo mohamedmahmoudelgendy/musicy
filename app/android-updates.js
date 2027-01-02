@@ -1,7 +1,7 @@
 import { decideRequest, networkMode } from './network-policy.js';
 import { translate } from './interface-preferences.js';
 
-const repo = 'mohamedmahmoudelgendy/musicy';
+const repo = 'mohamedmahmoudelgendy/musicy-releases';
 const endpoint = 'https://api.github.com/repos/' + repo + '/releases/latest';
 const downloadRoot = 'https://github.com/' + repo + '/releases/download/';
 const assetName = 'Musicy-android.apk';

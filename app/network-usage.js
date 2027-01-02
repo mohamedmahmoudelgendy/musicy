@@ -96,7 +96,7 @@ export function browserResponseCategory(entry) {
   if (!browserTransferBytes(entry) || !validBytes(entry.encodedBodySize)) return null;
   const url = new URL(entry.name);
   let kind = 'other';
-  if (url.hostname === 'api.github.com' && url.pathname === '/repos/mohamedmahmoudelgendy/musicy/releases/latest') {
+  if (url.hostname === 'api.github.com' && url.pathname === '/repos/mohamedmahmoudelgendy/musicy-releases/releases/latest') {
     kind = 'update';
   } else if (entry.initiatorType === 'img' || entry.initiatorType === 'image') {
     kind = 'artwork';

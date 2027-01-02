@@ -118,7 +118,7 @@ test('only observable external encoded bodies enter distinct response categories
   assert.deepEqual(browserResponseCategory({ ...body, initiatorType: 'audio', name: 'https://example.org/fixture.wav' }),
     { kind: 'audio', bytes: 640 });
   assert.deepEqual(browserResponseCategory({ ...body, initiatorType: 'fetch',
-    name: 'https://api.github.com/repos/mohamedmahmoudelgendy/musicy/releases/latest' }),
+    name: 'https://api.github.com/repos/mohamedmahmoudelgendy/musicy-releases/releases/latest' }),
     { kind: 'update', bytes: 640 });
   assert.deepEqual(browserResponseCategory({ ...body, initiatorType: 'fetch', name: 'https://example.org/unknown' }),
     { kind: 'other', bytes: 640 });

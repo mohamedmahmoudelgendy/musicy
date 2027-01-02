@@ -50,6 +50,12 @@ No uninstall or data reset is performed. Keep the same app ID, WebView origin, a
 for future updates so the library, saved offline audio, disk cache, and preferences remain.
 Session-only audio cached in RAM is not expected to survive an app restart.
 
+From build 46, publish the APK to https://github.com/mohamedmahmoudelgendy/musicy-releases
+using GitHub Releases. Keep source commits and matching tags in the source repository.
+Never push source history to the public APK repository. Build 46 is also published
+on the original feed so older installations can migrate while that feed is public.
+After privatization, users on build 45 or earlier must install the public APK manually.
+
 An ordinary commit does not trigger an Android update. Increase the default `versionCode`
 in `android/app/build.gradle`, build with the wrapper task `:app:assembleRelease`, and sign the APK with
 the same key as the installations it should update. Verify the APK signature and package
