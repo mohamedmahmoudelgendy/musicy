@@ -91,6 +91,12 @@ export function moveShuffleOccurrence(original, queue, uid, direction) {
   return order;
 }
 
+export function collectionEntries(id, tracks) {
+  return tracks.map(({ chartOrigin, ...track }, index) => ({
+    ...track, playlistOrigin: { id, occurrenceId: track.occurrenceId || JSON.stringify([track.id, index]) }
+  }));
+}
+
 export function matchesPlaylistOccurrence(track, { id, occurrenceId }) {
   return track?.playlistOrigin?.id === id && track.playlistOrigin.occurrenceId === occurrenceId;
 }

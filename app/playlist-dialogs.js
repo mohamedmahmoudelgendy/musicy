@@ -104,8 +104,6 @@ export function createPlaylistDialogs({ player, setView, onCollectionsChanged })
 
   els.closePlaylistPickerBtn.addEventListener('click', () => els.playlistPickerDialog.close());
 
-  els.playAllLikedBtn.addEventListener('click', () => player.queueTrackList(state.likedTracks));
-  els.playAllLikedLibBtn.addEventListener('click', () => player.queueTrackList(state.likedTracks));
   els.queueAllLikedBtn.addEventListener('click', () => player.queueTrackList(state.likedTracks, { replaceQueue: false }));
 
   els.playPlaylistBtn.addEventListener('click', () => {

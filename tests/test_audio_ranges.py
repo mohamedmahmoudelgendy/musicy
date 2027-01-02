@@ -110,34 +110,5 @@ class AudioRangeTest(unittest.TestCase):
             thread.join()
             server.server_close()
 
-    def test_authorized_download_revalidates_redirects(self):
-        server = ThreadingHTTPServer(('127.0.0.1', 0), QuietHandler)
-        thread = Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            row = dict(title='Fixture', artist='Artist', downloadable=True,
-                       downloadUrl='https://files.jamendo.com/approved')
-            calls = []
-
-            @contextmanager
-            def stream(category, url, **kwargs):
-                calls.append(url)
-                yield SimpleNamespace(status_code=302, headers={'Location': 'https://invalid.example/file'})
-
-            with patch('alpha_server.providers.jamendo_candidates', return_value=[row]), \
-                    patch('alpha_server.network_usage.stream', stream):
-                conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
-                conn.request('GET', '/api/authorized-download?title=Fixture&artist=Artist')
-                response = conn.getresponse()
-                self.assertEqual(response.status, 502)
-                response.read()
-                conn.close()
-            self.assertEqual(calls, [row['downloadUrl']])
-        finally:
-            server.shutdown()
-            thread.join()
-            server.server_close()
-
-
 if __name__ == '__main__':
     unittest.main()

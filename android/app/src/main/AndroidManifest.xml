@@ -10,6 +10,7 @@
     <application android:label="Musicy" android:icon="@mipmap/ic_musicy_launcher" android:roundIcon="@mipmap/ic_musicy_launcher"
         android:theme="@style/MusicyTheme" android:allowBackup="false"
         android:networkSecurityConfig="@xml/network_security">
+        <service android:name=".WebPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <service android:name=".PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <provider android:name=".UpdateApkProvider"
             android:authorities="${applicationId}.updates" android:exported="false"

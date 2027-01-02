@@ -81,7 +81,7 @@ export function bindPreferences(options) {
     control.checked = optionalNetworkEnabled(kind);
     control.onchange = () => setOptionalNetworkEnabled(kind, control.checked);
   }
-  const descriptions = { normal: 'Online discovery is enabled. Library changes save track details only.', saver: 'Limits automatic online activity and cover art. Library changes never download audio.', offline: 'Uses the local library and catalog. Online search and update checks are disabled.' };
+  const descriptions = { normal: 'Online discovery is enabled. Library changes save track details only.', saver: 'Limits automatic online activity and cover art.', offline: 'Uses the local library and catalog. Online search and update checks are disabled.' };
   const showMode = () => {
     modeSelect.value = networkMode();
     modeDescription.textContent = translate(descriptions[networkMode()]);
@@ -142,21 +142,6 @@ export function bindPreferences(options) {
         }
       };
       actions.append(el('span', 'cache-size', amount), button);
-      if (entry.smart) {
-        const keep = el('button', 'btn btn-secondary', translate('Keep offline'));
-        keep.type = 'button';
-        keep.onclick = async () => {
-          keep.disabled = true;
-          try {
-            if (await catalogStore.promoteSmartAudio(entry.id)) cacheStatus.textContent = translate('Saved on this device.');
-            await renderCache();
-          } catch {
-            cacheStatus.textContent = translate('Not enough app storage.');
-            keep.disabled = false;
-          }
-        };
-        actions.prepend(keep);
-      }
       row.append(copy, actions);
       group.append(row);
     }
@@ -172,7 +157,7 @@ export function bindPreferences(options) {
   async function renderCache() {
     const request = ++cacheRender;
     try {
-      const [{ directories, audio }, saved] = await Promise.all([maintainCache(), catalogStore.savedAudio()]);
+      const { directories, audio } = await maintainCache();
       if (request !== cacheRender || !cacheSettings.open) return;
       cacheItems.replaceChildren(
         section('Recently played', options.recentTracks(),
@@ -186,10 +171,6 @@ export function bindPreferences(options) {
         section('Temporary audio', audio, audioDescription,
           entry => catalogStore.removeTemporaryAudio(entry.id)),
         section('Session audio', listeningCacheItems(), audioDescription, entry => removeListeningCache(entry.url)),
-        section('Saved offline audio', saved, audioDescription, async entry => {
-          if (!confirm('Remove the offline copy of ' + (entry.title || 'this track') + '?')) return false;
-          await catalogStore.removeSavedAudio(entry.id);
-        }),
         section('Cached catalog data', directories,
           entry => ({ name: entry.title || entry.id, subtitle: entry.trackCount + ' tracks', size: entry.size }),
           async entry => {

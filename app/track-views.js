@@ -6,15 +6,7 @@ import { metadataSources } from './search-metadata.js';
 import { appendArtwork, appendSourceBadge, el, formatTime, iconButton } from './ui-elements.js';
 import { icon } from './vendor-ui.js';
 import { translate } from './interface-preferences.js';
-import { showOfflineSave } from './offline-audio.js';
 import { matchesPlaylistOccurrence } from './playback-queue.js';
-
-export function createOfflineSaveButton(getTracks, label) {
-  const button = iconButton('download', translate(label), () => showOfflineSave(getTracks()),
-    { className: 'btn btn-secondary icon-action' });
-  button.dataset.label = button.dataset.tooltip = label;
-  return button;
-}
 
 export function addTrackArtwork(container, track) {
   appendArtwork(container, track.artworkUrl || albumatyArtworkUrl(track.id));

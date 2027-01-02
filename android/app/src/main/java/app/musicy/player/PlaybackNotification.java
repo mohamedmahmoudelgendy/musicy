@@ -97,6 +97,7 @@ public final class PlaybackNotification implements AutoCloseable {
     }
 
     private void dismiss() {
+        WebPlaybackService.release();
         if (isPlaybackActive()) dispatch("pause", 0);
         dismissed = true;
         session.setActive(false);
@@ -104,6 +105,7 @@ public final class PlaybackNotification implements AutoCloseable {
     }
 
     void suspendForNativePlayback() {
+        WebPlaybackService.release();
         started = false;
         dismissed = true;
         session.setActive(false);
@@ -137,6 +139,7 @@ public final class PlaybackNotification implements AutoCloseable {
             try {
                 current = new JSONObject(json);
                 if (current.optString("title").isEmpty()) {
+                    WebPlaybackService.release();
                     started = false;
                     updateArtwork("");
                     session.setActive(false);
@@ -145,7 +148,7 @@ public final class PlaybackNotification implements AutoCloseable {
                     notifications.cancel(ID);
                     return;
                 }
-                if (current.optBoolean("playing")) {
+                if (current.optBoolean("playing") || current.optBoolean("buffering")) {
                     started = true;
                     dismissed = false;
                 }
@@ -202,7 +205,9 @@ public final class PlaybackNotification implements AutoCloseable {
             .setShowActionsInCompactView(next ? new int[] {0, 1, 2} : new int[] {0, 1}));
         // Android exempts media-session notifications from POST_NOTIFICATIONS.
         //noinspection NotificationPermission
-        notifications.notify(ID, notification.build());
+        Notification built = notification.build();
+        WebPlaybackService.update(activity, built, canPause);
+        notifications.notify(ID, built);
     }
 
     private PendingIntent intent(String command, int request) {
@@ -211,6 +216,7 @@ public final class PlaybackNotification implements AutoCloseable {
     }
 
     @Override public void close() {
+        WebPlaybackService.release();
         closed = true;
         activity.unregisterReceiver(buttons);
         artworkWorker.shutdownNow();

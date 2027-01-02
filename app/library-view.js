@@ -5,10 +5,9 @@ import { collectionThumbnail, playlistArtwork } from './collection-artwork.js';
 import { appendArtwork, el, iconButton, sourceBadge } from './ui-elements.js';
 import { icon } from './vendor-ui.js';
 import { setInterfaceMessage, translate as t } from './interface-preferences.js';
-import { paintCollectionPlayButton, paintPlaybackIndicators } from './playback-indicator.js';
+import { bindListButton, paintCollectionPlayButton, paintPlaybackIndicators } from './playback-indicator.js';
 import { createListShuffleButton, refreshListShuffleButtons } from './player-controls.js';
-import { networkMode } from './network-policy.js';
-import { createOfflineSaveButton } from './track-views.js';
+import { collectionEntries } from './playback-queue.js';
 import { libraryTrackRows, moveLibraryTrack, playlistOccurrences, playlistQueueEntries, removeLibraryTracks } from './library-order.js';
 
 function setLibraryTab(tab) {
@@ -87,24 +86,22 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
   const likedTools = createTrackToolbar(els.likedSongsList, 'Favorites', 'Recently liked', () => renderFavorites(els.likedSongsList, likedTools));
   const libraryLikedTools = createTrackToolbar(els.libraryLikedList, 'Favorites', 'Recently liked', () => renderFavorites(els.libraryLikedList, libraryLikedTools));
   const playlistTools = createTrackToolbar(els.playlistTracksList, 'playlist', 'Playlist order', renderPlaylistTracks);
-  const devicePlayAll = iconButton('play', t('Play all'), () => player.queueTrackList(deviceTools.rows(deviceTracks).map(({track}) => track)), { className: 'btn btn-primary icon-action collection-play', filled: true });
-  devicePlayAll.dataset.label = devicePlayAll.dataset.tooltip = 'Play all';
-  deviceTools.wrapper.append(devicePlayAll, createListShuffleButton(player, () => deviceTools.rows(deviceTracks).map(({track}) => track)));
-  els.playAllLikedBtn.after(createListShuffleButton(player, () => state.likedTracks));
-  els.playAllLikedLibBtn.after(createListShuffleButton(player, () => state.likedTracks));
-  const saveLikedButtons = [els.playAllLikedBtn, els.playAllLikedLibBtn].map(button => {
-    const save = createOfflineSaveButton(() => state.likedTracks, 'Save favorites for offline');
-    button.parentElement.append(save);
-    return save;
-  });
-  const savePlaylist = createOfflineSaveButton(() => currentPlaylist()?.tracks || [], 'Save playlist for offline');
+  const deviceEntries = () => collectionEntries('library:device', deviceTools.rows(deviceTracks).map(row => row.track));
+  const likedEntries = () => collectionEntries('library:liked', state.likedTracks);
+  const devicePlayAll = bindListButton(iconButton('play', t('Play all'), null,
+    { className: 'btn btn-primary icon-action collection-play', filled: true }), player, 'library:device', deviceEntries);
+  for (const button of [els.playAllLikedBtn, els.playAllLikedLibBtn]) {
+    bindListButton(button, player, 'library:liked', likedEntries, 'Play liked songs');
+  }
+  deviceTools.wrapper.append(devicePlayAll, createListShuffleButton(player, deviceEntries));
+  els.playAllLikedBtn.after(createListShuffleButton(player, likedEntries));
+  els.playAllLikedLibBtn.after(createListShuffleButton(player, likedEntries));
   const playlistActions = document.getElementById('playlistActions');
   const playlistCancel = document.getElementById('playlistCancel');
   const playlistShuffle = createListShuffleButton(player, () => playlistQueueEntries(currentPlaylist()), {
     isLoading: () => playlistLoading(player.snapshot)
   });
   els.playPlaylistBtn.after(playlistShuffle);
-  playlistActions.append(savePlaylist);
 
   let playlistHasPlayableTracks = false;
   let wasPlaylistLoading = false;
@@ -181,9 +178,11 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
     devicePlayAll.disabled = !rows.length;
     refreshListShuffleButtons();
     deviceTools.status.textContent = deviceReady ? rows.length + ' of ' + deviceTracks.length + ' local files' : 'Loading local files...';
+    const entries = deviceEntries();
     deviceHost.replaceChildren(...rows.map(({ track }, position) => buildTrackRow(track, {
       collectionCard: true,
-      playFromList: () => player.queueTrackList(rows.map(item => item.track), { startIndex: position, localSelection: true }),
+      playlistOrigin: entries[position].playlistOrigin,
+      playFromList: () => player.queueTrackList(entries, { startIndex: position }),
     })));
     if (!rows.length) deviceHost.append(el('div', 'empty-box', !deviceReady ? 'Loading local library...' :
       deviceTracks.length ? 'No matching local files.' : 'Import audio to add songs stored on this device.'));
@@ -197,15 +196,14 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
   }
 
   function renderFavorites(host, tools) {
-    for (const button of saveLikedButtons) button.disabled = !state.likedTracks.length;
     const rows = tools.rows(state.likedTracks);
     refreshListShuffleButtons();
     tools.status.textContent = rows.length + ' of ' + state.likedTracks.length + ' favorites';
-    host.replaceChildren(...rows.map(({ track }, position) => buildTrackRow(track, {
+    const entries = likedEntries();
+    host.replaceChildren(...rows.map(({ track, index }) => buildTrackRow(track, {
       collectionCard: true,
-      playFromList: track.sourceType === 'device' || networkMode() === 'offline'
-        ? () => player.queueTrackList(rows.map(item => item.track),
-          { startIndex: position, localSelection: networkMode() !== 'offline' }) : undefined
+      playlistOrigin: entries[index].playlistOrigin,
+      playFromList: () => player.queueTrackList(entries, { startIndex: index })
     })));
     if (!rows.length) host.append(el('div', 'empty-box', state.likedTracks.length ? 'No matching favorites.' :
       'Tap the heart icon to add favorites. Favorites are not necessarily stored audio files.'));
@@ -268,7 +266,6 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
     refreshListShuffleButtons();
     updateManageStatus(rows, pl);
     setInterfaceMessage(els.playlistViewSummary, '{count} tracks', { count: pl.tracks.length });
-    savePlaylist.disabled = !pl.tracks.length;
     playlistHasPlayableTracks = pl.tracks.some(track => track.playable !== false);
     syncPlaylistControls();
     const list = els.playlistTracksList;
@@ -283,12 +280,8 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
       const row = buildTrackRow(track, {
         playlistOrigin,
         playFromList: () => {
-          if (track.sourceType !== 'device' && networkMode() !== 'offline') {
-            player.playTrackImmediately({ ...track, chartOrigin: undefined, playlistOrigin });
-            return;
-          }
           const actual = pl.tracks.findIndex(item => item.occurrenceId === track.occurrenceId);
-          if (actual >= 0) player.queueTrackList(playlistQueueEntries(pl), { startIndex: actual, localSelection: networkMode() !== 'offline' });
+          if (actual >= 0) player.queueTrackList(playlistQueueEntries(pl), { startIndex: actual });
         },
         onRemoveFromContext: () => {
           const actual = pl.tracks.findIndex(item => item.occurrenceId === track.occurrenceId);
@@ -451,10 +444,7 @@ export function createLibraryView({ player, buildTrackRow, setView, onCollection
         const playFab = el('button', 'card-play-fab', icon('play', { filled: true }));
         playFab.type = 'button';
         playFab.title = `Play ${pl.name}`;
-        playFab.addEventListener('click', (e) => {
-          e.stopPropagation();
-          player.queueTrackList(pl.tracks);
-        });
+        bindListButton(playFab, player, pl.id, () => playlistQueueEntries(pl), 'Play playlist');
         art.appendChild(playFab);
 
         const title = el('div', 'card-title', pl.name);

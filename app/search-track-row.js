@@ -79,6 +79,7 @@ export function createSearchTrackRow({ buildTrackRow, openCollection, getCatalog
     const result = known ? { ...track, ...known, metadataSources: metadataSources(track) } : track;
     return buildTrackRow(result, {
       artworkFallback: false,
+      playlistOrigin: track.playlistOrigin,
       playFromList: typeof playFromList === 'function' ? playFromList : undefined,
       onChoose,
       renderCredits: (sub, artwork) => renderCredits(sub, artwork, result, Boolean(known))

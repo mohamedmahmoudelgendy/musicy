@@ -120,7 +120,7 @@ export function smartCachePlan(rows, value, now) {
       retained.push(row);
       continue;
     }
-    const smartEntry = row.entry.provenance === 'smart-provider-download';
+    const smartEntry = ['smart-import', 'smart-provider-download'].includes(row.entry.provenance);
     if (!isFresh(row.entry, policy, now) || (smartEntry && !isSmartAudio(row.entry, now))) {
       removed.push(row);
       continue;
@@ -367,27 +367,6 @@ async function currentDirectories() {
   return rows.filter(entry => policies.directories.protected(entry) || isFresh(entry, policies.directories, now));
 }
 
-async function savedAudio() {
-  const db = await database();
-  return new Promise((resolve, reject) => {
-    const items = [];
-    const request = db.transaction('files').objectStore('files').openCursor();
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor) {
-        resolve(items);
-        return;
-      }
-      if (!String(cursor.key).startsWith('recording:device-')) {
-        const { title, artist, blob } = cursor.value;
-        items.push({ id: cursor.key, title, artist, size: blob?.size || 0 });
-      }
-      cursor.continue();
-    };
-    request.onerror = () => reject(request.error);
-  });
-}
-
 export const catalogStore = {
   directories: currentDirectories,
   importDeviceFile,
@@ -426,7 +405,8 @@ export const catalogStore = {
     if (!smart) return writeCache('temporaryAudio', row);
     row.expiresAt = cachedAt + SMART_AGE;
     const result = await maintain({ store: 'temporaryAudio', entry: row }, { smart, signal });
-    return result.kept.some(entry => entry.pending);
+    const kept = result.kept.some(entry => entry.pending);
+    return kept;
   },
   async touchSmartAudio(id) {
     const db = await database();
@@ -441,45 +421,8 @@ export const catalogStore = {
       transaction.onabort = () => reject(transaction.error);
     });
   },
-  async promoteSmartAudio(id, signal) {
-    const db = await database();
-    signal?.throwIfAborted();
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction(['temporaryAudio', 'files'], 'readwrite');
-      const abort = () => transaction.abort();
-      const temporary = transaction.objectStore('temporaryAudio');
-      const files = transaction.objectStore('files');
-      let saved = false;
-      signal?.addEventListener('abort', abort, { once: true });
-      const request = temporary.get(id);
-      request.onsuccess = () => {
-        const entry = request.result;
-        if (!isSmartAudio(entry)) return;
-        const existing = files.getKey(id);
-        existing.onsuccess = () => {
-          if (existing.result === undefined) {
-            const { id, temporary: transient, cachedAt, expiresAt, size, lastUsed, ...recording } = entry;
-            files.add({ ...recording, provenance: 'provider-download' }, id);
-          }
-          temporary.delete(id);
-          saved = true;
-        };
-      };
-      transaction.oncomplete = () => {
-        signal?.removeEventListener('abort', abort);
-        resolve(saved);
-      };
-      transaction.onabort = () => {
-        signal?.removeEventListener('abort', abort);
-        reject(signal?.reason || transaction.error);
-      };
-    });
-  },
   clearTemporaryAudio: () => mutate('temporaryAudio', store => store.clear()),
   removeTemporaryAudio: id => mutate('temporaryAudio', store => store.delete(id)),
-  savedAudio,
-  removeSavedAudio: id => String(id).startsWith('recording:device-')
-    ? Promise.resolve() : mutate('files', store => store.delete(id)),
   savedFile: id => read('files', store => store.get(id)),
   matchingSavedFiles: key => key
     ? read('files', store => store.index('recordingMatch').getAll(key)) : Promise.resolve([]),
@@ -490,5 +433,4 @@ export const catalogStore = {
     const cached = await read('temporaryAudio', store => store.get(id));
     if (cached && isFresh(cached, policies.temporaryAudio, Date.now())) return cached;
   },
-  saveFile: (id, entry, signal) => mutate('files', store => store.put(entry, id), signal)
 };

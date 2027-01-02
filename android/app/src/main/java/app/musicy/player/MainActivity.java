@@ -262,6 +262,7 @@ public final class MainActivity extends Activity {
 
     private void openWeb() {
         web = new WebView(this);
+        if (android.os.Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         web.setBackgroundColor(0xff160f14);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);

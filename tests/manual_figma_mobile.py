@@ -64,11 +64,12 @@ def verify_queue_with_duplicates(page, rows):
       const saved = JSON.parse(localStorage.getItem('sonora_music_state_v2'));
       const samples = Uint8Array.from(atob(fixture), ch => ch.charCodeAt(0));
       const blob = new Blob([samples], { type: 'audio/wav' });
-      const id = 'device-queue-fixture';
+      const fingerprint = 'a'.repeat(64);
+      const id = 'device-sha256-' + fingerprint;
       const recordingId = 'recording:' + id;
-      await catalogStore.saveFile(recordingId, { blob });
       const track = { id, recordingId, title: 'Repeated queue fixture',
         artist: 'Fixture Artist', duration: 30, sourceType: 'device' };
+      await catalogStore.importDeviceFile(track, blob, fingerprint);
       saved.queue = Array.from({ length: 16 }, (_, index) => ({
         ...track, uid: 'queue-repeat-' + index
       }));

@@ -153,7 +153,7 @@ export function createChartFeedStore(load, { ttl = 900000, retryDelay = 60000, n
       record.pending = true;
       record.controller = controller;
       record.background = background;
-      record.promise = Promise.resolve().then(() => load(ROUTES[key], controller.signal)).then(data => {
+      record.promise = Promise.resolve().then(() => load(ROUTES[key], controller.signal, force)).then(data => {
         if (controller.signal.aborted) return;
         record.data = normalizeFeed(key, data);
         record.updatedAt = now();

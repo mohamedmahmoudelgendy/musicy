@@ -203,6 +203,17 @@ class InvalidParameter(ValueError):
     pass
 
 
+_feed_revisions = {}
+
+
+def feed_bucket(key, query, seconds):
+    # Only validated feed keys reach this function. A manual refresh also
+    # replaces the cache used by subsequent automatic checks.
+    if query.get('refresh') == ['1']:
+        _feed_revisions[key] = time.monotonic_ns()
+    return int(time.time() // seconds), _feed_revisions.get(key, 0)
+
+
 def parameter(query, name, limit, default=None):
     values = query.get(name)
     if values is None and default is not None:
@@ -322,43 +333,6 @@ class Handler(SimpleHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if path.path == '/api/authorized-download':
-                title = parameter(query, 'title', 160)
-                artist_name = parameter(query, 'artist', 160)
-                automatic = query.get('automatic') == ['1']
-                provider_id = query.get('id', [None])[0]
-                album = query.get('album', [None])[0]
-                duration = query.get('duration', [None])[0]
-                if automatic and (not provider_id or not re.fullmatch(r'[1-9][0-9]*', provider_id)):
-                    return self.send_data(400, {'error': 'Recording identity required'})
-                matches = [row for row in providers.jamendo_candidates(title, artist_name)
-                           if row.get('downloadable') and row.get('title', '').strip().casefold() == title.casefold()
-                           and row.get('artist', '').strip().casefold() == artist_name.casefold()]
-                if len(matches) != 1:
-                    return self.send_data(404, {'error': 'Authorized download unavailable'})
-                match = matches[0]
-                if ((provider_id and match.get('providerId') != provider_id)
-                        or (album and (match.get('album') or '').strip().casefold() != album.strip().casefold())
-                        or (duration and str(match.get('duration')) != duration)
-                        or (automatic and match.get('permission') != providers.SMART_DOWNLOAD_LICENSE)):
-                    return self.send_data(404, {'error': 'Authorized download unavailable'})
-                limit = (20 if automatic else 60) * 1024 * 1024
-                url = match.get('downloadUrl')
-                started = time.monotonic()
-                for _ in range(4):
-                    if not providers.jamendo_download_url({'audiodownload_allowed': True, 'audiodownload': url}):
-                        break
-                    with network_usage.stream('audio', url, allow_redirects=False, timeout=20) as response:
-                        if response.status_code in (301, 302, 303, 307, 308):
-                            url = urljoin(url, response.headers.get('Location', ''))
-                            continue
-                        content_type = response.headers.get('Content-Type', '').split(';')[0].lower()
-                        size = response.headers.get('Content-Length', '')
-                        if (response.status_code != 200 or not content_type.startswith('audio/')
-                                or not size.isdigit() or not 0 < int(size) <= limit):
-                            break
-                        return self.send_audio(response, content_type, query, started, False, no_store=True)
-                return self.send_data(502, {'error': 'Authorized download unavailable'})
             match=re.fullmatch(r'/api/youtube-audio/([A-Za-z0-9_-]{11})',path.path)
             if match:
                 quality=query.get('quality',['normal'])[0]
@@ -407,23 +381,22 @@ class Handler(SimpleHTTPRequestHandler):
                     raise InvalidParameter('provider')
                 title = parameter(query, 'title', 160)
                 artist_name = parameter(query, 'artist', 160)
-                if provider == 'jamendo' and query.get('purpose') == ['download']:
+                if provider == 'jamendo' and query.get('purpose') == ['transition']:
                     return self.send_data(200, [row for row in providers.jamendo_candidates(title, artist_name)
-                                                if row['downloadable'] and (query.get('automatic') != ['1']
-                                                    or row.get('permission') == providers.SMART_DOWNLOAD_LICENSE)])
+                                                if row['downloadable'] and row.get('permission') == providers.SMART_DOWNLOAD_LICENSE])
                 return self.send_data(200, providers.candidates(provider, title, artist_name))
             if path.path == '/api/global/artist-releases':
                 ids = tuple(query.get('artist', []))
                 if not 1 <= len(ids) <= 3 or not all(re.fullmatch(r'UC[A-Za-z0-9_-]{22}', item) for item in ids):
                     return self.send_data(400, {'error': 'Invalid artist identifiers'})
-                return self.send_data(200, catalog_service.youtube_artist_releases(ids))
+                return self.send_data(200, catalog_service.youtube_artist_releases(ids, refresh=query.get('refresh') == ['1']))
             if path.path == '/api/global/explore':
-                return self.send_data(200, catalog_service.explore(int(time.time() // 900)))
+                return self.send_data(200, catalog_service.explore(feed_bucket('explore', query, 900)))
             if path.path == '/api/global/browse':
                 section = parameter(query, 'section', 8)
                 key = parameter(query, 'key', 32)
                 if (section == 'genre' and key in catalog_service.GENRE_NAMES) or (section == 'charts' and key in ('EG', 'ZZ')):
-                    result = catalog_service.browse(section, key, int(time.time() // (900 if section == 'charts' else 3600)))
+                    result = catalog_service.browse(section, key, feed_bucket((section, key), query, 900 if section == 'charts' else 3600))
                     return self.send_data(200, result)
                 return self.send_data(400, {'error': 'Unknown music collection'})
             if path.path == '/api/catalog/metadata':

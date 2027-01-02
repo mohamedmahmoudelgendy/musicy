@@ -311,11 +311,11 @@ def musicbrainz_collection(kind, key):
     return providers.metadata_album(key) if kind == 'album' else providers.metadata_releases(key)
 
 
-def youtube_artist_releases(ids):
+def youtube_artist_releases(ids, refresh=False):
     releases = []
     for key in ids[:3]:
         try:
-            directory = collection('artist', key)
+            directory = (collection.__wrapped__ if refresh else collection)('artist', key)
             for album in directory['albums'][:4]:
                 releases.append(dict(album, credits=[{'id': key}]))
         except Exception:

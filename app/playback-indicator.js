@@ -1,3 +1,4 @@
+import { toggleCollectionPlayback } from './playback-queue.js';
 import { formatTime } from './ui-elements.js';
 import { translate as t } from './interface-preferences.js';
 import { matchesChartOccurrence } from './chart-actions.js';
@@ -20,6 +21,26 @@ export function paintCollectionPlayButton(button, playing, playLabel, pauseLabel
     button.dataset.icon = glyph;
     button.replaceChildren(icon(glyph, { filled: true }));
   }
+}
+
+function paintListButton(button, snapshot) {
+  const active = snapshot.playlistOrigin?.id === button.dataset.collectionId;
+  paintCollectionPlayButton(button, active && snapshot.playing, button.dataset.playLabel, 'Pause playlist');
+  button.setAttribute('aria-busy', String(active && snapshot.loading));
+}
+
+export function bindListButton(button, player, id, getEntries, label = 'Play all') {
+  button.dataset.collectionId = id;
+  button.dataset.playLabel = label;
+  button.onclick = event => {
+    event.stopPropagation();
+    toggleCollectionPlayback(player, 'playlistOrigin', id, () => {
+      const entries = getEntries();
+      if (entries.length) player.queueTrackList(entries);
+    });
+  };
+  paintListButton(button, player.snapshot);
+  return button;
 }
 
 function rowsFor(snapshot) {
@@ -77,6 +98,7 @@ function paintRow(row, active, snapshot) {
 // Query only the current occurrence. Keep previous visible rows for clearing;
 // a queue or chart redraw re-applies the same snapshot to its new elements.
 export function paintPlaybackIndicators(snapshot) {
+  for (const button of document.querySelectorAll('button[data-collection-id]')) paintListButton(button, snapshot);
   const matched = rowsFor(snapshot);
   const nextRows = new Set(snapshot.chartOrigin || !snapshot.id
     ? matched : [...matched].filter((row, index, rows) => !row.hasAttribute('data-chart-index')

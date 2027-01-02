@@ -1,4 +1,3 @@
-import { chooseOfflineAudio, showOfflineSave } from './offline-audio.js';
 import { findSavedRecording } from './playback-source.js';
 import { searchKey } from './search-keys.js';
 import { libraryHistory, sameCollection, trackCollection } from './collection-history.js';
@@ -14,8 +13,8 @@ import { catalogStore } from './catalog-store.js';
 import { icon } from './vendor-ui.js';
 import { resolveChartRows, chartQueueEntries } from './chart-actions.js';
 import { isLiked } from './app-state.js';
-import { paintCollectionPlayButton, paintPlaybackIndicators } from './playback-indicator.js';
-import { toggleCollectionPlayback } from './playback-queue.js';
+import { bindListButton, paintCollectionPlayButton, paintPlaybackIndicators } from './playback-indicator.js';
+import { collectionEntries, toggleCollectionPlayback } from './playback-queue.js';
 
 export async function discover(player, state, buildTrackRow, search, setView, { trackContextMenu, toggleLike, openPlaylistPicker, libraryButtons } = {}) {
   const catalog = await loadLocalCatalog().catch(() => null);
@@ -38,9 +37,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     stage.scrollTop = homeScrollTop;
     button?.focus({ preventScroll: true });
   }
-  mixPlay.onclick = () => {
-    if (openedMix?.tracks.length) player.queueTrackList(openedMix.tracks);
-  };
+
   mixPage.querySelector('#mixBack').onclick = () => {
     if (typeof setView !== 'function') return;
     returnHome(Array.from(cards.children).find(button => button.dataset.mixKind === openedMix?.kind) || cards.firstElementChild);
@@ -79,7 +76,14 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
       mixTitle.textContent = t(name);
       mixStatus.textContent = t('{count} tracks', { count: tracks.length });
       mixPlay.disabled = !tracks.length;
-      list.replaceChildren(...tracks.map(track => buildTrackRow(track, { collectionCard: true })));
+      const id = 'mix:' + kind;
+      const entries = collectionEntries(id, tracks);
+      bindListButton(mixPlay, player, id, () => entries);
+      list.replaceChildren(...entries.map((track, startIndex) => buildTrackRow(track, {
+        collectionCard: true, playlistOrigin: track.playlistOrigin,
+        playFromList: () => player.queueTrackList(entries, { startIndex })
+      })));
+      paintPlaybackIndicators(player.snapshot);
       setView('mix');
       mixTitle.focus({ preventScroll: true });
     };
@@ -131,6 +135,8 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
   let favoriteUntil = 0;
   let favoriteReleases = [];
   let favoriteRequest;
+  let checkingReleases = false;
+  let releaseMessage = '';
   let chartJob = null;
   const controls = page.querySelector('#chartActions');
   const playAll = page.querySelector('#chartPlayAll');
@@ -261,7 +267,8 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
   addAll.onclick = () => runChartAction('add-all');
   shuffle.onclick = () => runChartAction('shuffle');
 
-  async function feed(path, signal = new AbortController().signal) {
+  async function feed(path, signal = new AbortController().signal, force = false) {
+    if (force) path += (path.includes('?') ? '&' : '?') + 'refresh=1';
     if (networkMode() === 'offline') throw new Error('Offline mode');
     const response = await fetch(path, { cache: 'no-store', signal: withTimeout(signal, 25000) });
     if (!response.ok) throw new Error('Discovery feed unavailable');
@@ -358,8 +365,6 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
         { glyph: 'queue-add', label: 'Play next', action: () => runChartAction('next', index, track) },
         { glyph: 'playlist-add', label: 'Add to playlist', action: () => runChartAction('playlist', index, track) },
         { glyph: 'heart', label: 'Toggle local favorite', action: () => runChartAction('like', index, track) },
-        { glyph: 'download', label: 'Save for offline', action: () => showOfflineSave([chartTracks[index]]) },
-        { glyph: 'file-audio', label: 'Attach offline audio', action: () => chooseOfflineAudio(chartTracks[index]) }
       ];
       const more = trackContextMenu.customMoreButton(track.title, actions);
       trackContextMenu.attach(row, () => entry, { getTitle: () => track.title, getActions: actions });
@@ -501,12 +506,12 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     return artist.externalIds?.youtube || catalog?.artist(artist.artistId || artist.id)?.externalIds?.youtube;
   }
 
-  function refreshFavoriteReleases() {
+  function refreshFavoriteReleases(force = false) {
     if (state.activeView !== 'home' || document.hidden
-      || decideRequest({ kind: 'metadata', trigger: 'background' }).decision !== 'allow') return;
+      || decideRequest({ kind: 'metadata', trigger: force ? 'userAction' : 'background' }).decision !== 'allow') return;
     const ids = [...new Set(activeListeners().map(youtubeId).filter(Boolean))].slice(0, 3).sort();
     const key = ids.join(',');
-    if (key === favoriteKey && (favoriteRequest || Date.now() < favoriteUntil)) return;
+    if (!force && key === favoriteKey && (favoriteRequest || Date.now() < favoriteUntil)) return;
     if (favoriteKey !== key) favoriteReleases = [];
     favoriteKey = key;
     if (!ids.length) {
@@ -518,7 +523,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     favoriteRequest?.controller.abort();
     favoriteRequest = request;
     const query = new URLSearchParams(ids.map(id => ['artist', id]));
-    feed('/api/global/artist-releases?' + query, request.controller.signal).then(data => {
+    return feed('/api/global/artist-releases?' + query, request.controller.signal, force).then(data => {
       if (favoriteRequest !== request) return;
       favoriteReleases = Array.isArray(data.releases) ? data.releases.filter(item => typeof item?.title === 'string') : [];
       favoriteUntil = Date.now() + refreshInterval;
@@ -565,25 +570,36 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     releaseSection.hidden = false;
     releaseSection.toggleAttribute('data-has-releases', selected.length > 0);
     const releaseFeed = feeds.get('explore');
-    const releaseStatus = el('p', 'chart-note', t(releaseFeed.pending ? 'Loading new releases…'
+    const releaseStatus = el('p', 'chart-note', t(releaseFeed.pending || checkingReleases ? 'Loading new releases…'
       : networkMode() === 'offline' ? (selected.length ? 'Offline · Showing last loaded releases.' : 'Offline · No loaded releases.')
       : releaseFeed.error ? (selected.length ? 'Refresh failed · Showing previous releases.' : 'New releases unavailable.')
-      : !selected.length ? 'No releases loaded.' : ''));
+      : !selected.length ? 'No releases loaded.' : releaseMessage));
     releaseStatus.setAttribute('role', 'status');
     const loadReleases = el('button', 'btn btn-secondary', t(releaseFeed.error ? 'Retry releases' : selected.length ? 'Refresh releases' : 'Load releases'));
     loadReleases.type = 'button';
-    loadReleases.disabled = releaseFeed.pending || networkMode() === 'offline';
-    loadReleases.onclick = () => {
-      const chart = chartEntries(feeds).find(entry => entry.key === 'explore');
-      if (chart) {
-        const work = refreshSource(chart, true);
+    loadReleases.disabled = checkingReleases || releaseFeed.pending || networkMode() === 'offline';
+    loadReleases.onclick = async () => {
+      if (checkingReleases || networkMode() === 'offline') return;
+      const keys = () => JSON.stringify([...releaseSection.querySelectorAll('.mobile-library-row')]
+        .map(row => [row.dataset.releaseId, row.textContent]));
+      const before = keys();
+      checkingReleases = true;
+      releaseMessage = '';
+      renderReleases();
+      try {
+        await Promise.all([feeds.refresh('explore', { force: true }), refreshFavoriteReleases(true)]);
         renderReleases();
-        return work;
+        releaseMessage = keys() === before ? 'Checked · No changes.' : 'Releases updated.';
+        renderCharts();
+      } finally {
+        checkingReleases = false;
+        renderReleases();
       }
     };
     releaseSection.replaceChildren(el('h2', '', t('New releases')), releaseStatus, loadReleases);
     for (const album of selected) {
       const row = el('button', 'mobile-library-row');
+      row.dataset.releaseId = album.id || '';
       row.type = 'button';
       const artwork = el('img');
       const artist = artists.find(entry => (credits(album)[0].name

@@ -7,9 +7,11 @@ export const SMART_FREE_BYTES = 50 * 1024 ** 2;
 export const SMART_PERMISSION = 'https://creativecommons.org/publicdomain/zero/1.0/';
 
 export function isSmartAudio(entry, now = Date.now()) {
-  return entry?.temporary === true && entry.provenance === 'smart-provider-download'
+  const imported = entry?.provenance === 'smart-import' && /^recording:device-[\w-]+$/.test(entry.importedId);
+  const downloaded = entry?.provenance === 'smart-provider-download'
     && entry.permission === SMART_PERMISSION && entry.sourceLabel === 'Jamendo'
-    && /^[1-9][0-9]*$/.test(entry.providerId)
+    && /^[1-9][0-9]*$/.test(entry.providerId);
+  return entry?.temporary === true && (imported || downloaded)
     && entry.blob instanceof Blob && entry.blob.type.startsWith('audio/')
     && entry.size === entry.blob.size && entry.size > 0 && entry.size <= SMART_FILE_BYTES
     && Number.isFinite(entry.duration) && entry.duration > 0 && typeof entry.variant === 'string'

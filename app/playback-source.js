@@ -45,7 +45,7 @@ export async function selectPlaybackSource(track, signal,
   const temporary = await readTemporary?.(id).catch(() => null);
   signal.throwIfAborted();
   let smart;
-  if (temporary?.provenance === 'smart-provider-download') {
+  if (['smart-import', 'smart-provider-download'].includes(temporary?.provenance)) {
     if (matchesSmartAudio(temporary, track)) {
       smart = temporary;
       if (playback) void touchTemporary?.(id).catch(() => {});
@@ -75,7 +75,7 @@ export async function selectPlaybackSource(track, signal,
   for (const key of new Set([recordingFileKey(track), indexed?.recordingId, 'recording:' + track.id].filter(Boolean))) {
     const temporary = await readFile(key).catch(() => null);
     signal.throwIfAborted();
-    if (temporary?.temporary && temporary.provenance !== 'smart-provider-download' && temporary.blob?.size) return playback
+    if (temporary?.temporary && !['smart-import', 'smart-provider-download'].includes(temporary.provenance) && temporary.blob?.size) return playback
       ? { ...temporary, recoverTemporary: () => online() ? remote() : undefined }
       : temporary;
   }

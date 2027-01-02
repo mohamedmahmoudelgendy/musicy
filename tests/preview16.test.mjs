@@ -8,7 +8,6 @@ import { Playback } from '../app/playback.js';
 import { fadeSeconds, overlapSeconds, playbackPreference, setFadeSeconds, setOverlapSeconds, setPlaybackPreference } from '../app/playback-preferences.js';
 import { selectPlaybackSource } from '../app/playback-source.js';
 import { SMART_AGE, SMART_PERMISSION } from '../app/smart-cache.js';
-import { advanceListening, bindSmartOffline, recordQualifiedListen } from '../app/smart-offline.js';
 import { adaptiveOverlap, androidAdaptivePlayback, createPlaybackOutput, createSmoothPlayback, outroRepetition,
   hasFadedOutro, pcmSilenceEdges, rmsWindows } from '../app/smooth-playback.js';
 
@@ -27,18 +26,12 @@ function smartRow(id = 'recording:fixture', cachedAt = Date.now() - 100, blob = 
     provenance: 'smart-provider-download', providerId: '100', permission: SMART_PERMISSION };
 }
 
-test('playback switches persist independently and default to off', () => {
+test('smooth playback persists and the retired smart saving switch stays off', () => {
   const disk = storage();
-  for (const smart of [false, true]) {
-    for (const transition of [false, true]) {
-      setPlaybackPreference('smartOffline', smart, disk);
-      setPlaybackPreference('smoothTransitions', transition, disk);
-      assert.equal(playbackPreference('smartOffline', disk), smart);
-      assert.equal(playbackPreference('smoothTransitions', disk), transition);
-    }
-  }
-  assert.equal(playbackPreference('smartOffline', storage()), false);
-  assert.equal(playbackPreference('smoothTransitions', storage()), false);
+  assert.equal(playbackPreference('smoothTransitions', disk), false);
+  assert.equal(setPlaybackPreference('smoothTransitions', true, disk), true);
+  assert.equal(playbackPreference('smoothTransitions', disk), true);
+  assert.equal(setPlaybackPreference('smartOffline', true, disk), false);
 });
 
 test('overlap duration persists independently, with a bounded default for missing or invalid data', () => {
@@ -81,81 +74,6 @@ test('idle work is deferred and smart saving requires confirmed visible unmetere
     { metered: true }, { metered: null }, { transport: 'unknown' }, { transport: 'mobile' },
     { requestMode: 'saver' }, { requestMode: 'offline' }, { saveData: true }, { saveData: null }, { visible: false }, { playing: false }
   ]) assert.equal(smartDownloadAllowed({ ...approved, ...options }), false);
-});
-
-test('listens need twice within the rolling window and private mode leaves history untouched', () => {
-  const disk = storage();
-  const now = SMART_AGE * 3;
-  assert.equal(recordQualifiedListen('fixture', { now, storage: disk }), false);
-  disk.setItem('musicy-private-history', '1');
-  assert.equal(recordQualifiedListen('fixture', { now: now + 100, storage: disk }), false);
-  disk.setItem('musicy-private-history', '0');
-  assert.equal(recordQualifiedListen('fixture', { now: now + SMART_AGE + 100, storage: disk }), false);
-  assert.equal(recordQualifiedListen('fixture', { now: now + SMART_AGE + 200, storage: disk }), true);
-  assert.equal(advanceListening({ playing: true, position: 1 }, { playing: true, position: 1.25 }, .25), .25);
-  assert.equal(advanceListening({ playing: true, position: 1 }, { playing: true, position: 51 }, .25), 0);
-  assert.equal(advanceListening({ playing: true, position: 1 }, { playing: true, position: 1.25, seeking: true }, .25), 0);
-});
-
-test('a change to metered Wi-Fi cancels a smart body after headers', async t => {
-  const appWindow = new EventTarget();
-  const appDocument = new EventTarget();
-  const originalFetch = globalThis.fetch;
-  globalThis.window = appWindow;
-  globalThis.document = appDocument;
-  globalThis.localStorage = storage();
-  globalThis.location = new URL('http://127.0.0.1:41735/');
-  Object.defineProperty(navigator, 'storage', { configurable: true,
-    value: { estimate: async () => ({ quota: 200 * 1024 ** 2, usage: 0 }) } });
-  t.after(() => {
-    setNetworkMode('normal');
-    delete globalThis.window;
-    delete globalThis.document;
-    delete globalThis.localStorage;
-    delete globalThis.location;
-    delete navigator.storage;
-    globalThis.fetch = originalFetch;
-  });
-  t.mock.method(catalogStore, 'savedFile', async () => null);
-  t.mock.method(catalogStore, 'temporaryFile', async () => null);
-  const cached = t.mock.method(catalogStore, 'cacheFile', async () => true);
-  let pulled;
-  const transfer = new Promise(resolve => { pulled = resolve; });
-  let cancelled;
-  const cancelledBody = new Promise(resolve => { cancelled = resolve; });
-  const requests = [];
-  globalThis.fetch = async path => {
-    requests.push(path);
-    if (path.startsWith('/api/candidates?')) return Response.json([
-      { ...track, label: 'Jamendo', downloadable: true, downloadUrl: 'https://fixture.jamendo.com/audio',
-        permission: SMART_PERMISSION, providerId: '100' }
-    ]);
-    return new Response(new ReadableStream({ pull: pulled, cancel: cancelled }, { highWaterMark: 0 }),
-      { headers: { 'Content-Type': 'audio/wav', 'Content-Length': '100' } });
-  };
-  setNetworkMode('normal');
-  installNetworkPolicy();
-  const transport = metered => appWindow.dispatchEvent(new CustomEvent('musicy-native-network',
-    { detail: { transport: 'wifi', metered, saveData: false } }));
-  transport(false);
-  setPlaybackPreference('smartOffline', true);
-  recordQualifiedListen('recording:fixture');
-  bindSmartOffline(() => track);
-  const listenId = Symbol();
-  const emit = position => appDocument.dispatchEvent(new CustomEvent('musicy-playback-state', {
-    detail: { id: 'fixture', listenId, playing: true, reason: 'timeupdate', duration: 0.2, position }
-  }));
-  emit(0);
-  await new Promise(resolve => setTimeout(resolve, 160));
-  emit(0.12);
-  await Promise.race([transfer, new Promise((_, reject) => {
-    const timer = setTimeout(() => reject(Error('Synthetic transfer did not start.')), 1000);
-    timer.unref();
-  })]);
-  transport(true);
-  await cancelledBody;
-  assert.equal(requests.length, 2);
-  assert.equal(cached.mock.callCount(), 0);
 });
 
 test('smart admission evicts only the least recently used smart copy and rejects a partial file', () => {
@@ -297,7 +215,7 @@ test('online transition lookup uses only authorized metadata and requires one ma
   const signal = new AbortController().signal;
   assert.deepEqual(await resolveTransitionStream(track, signal), candidate);
   assert.equal(new URL(requests[0], location).pathname, '/api/candidates');
-  assert.match(requests[0], /provider=jamendo&purpose=download&.*automatic=1/);
+  assert.match(requests[0], /provider=jamendo&purpose=transition&/);
   rows = [{ ...candidate, title: 'Another title' }];
   assert.equal(await resolveTransitionStream(track, signal), undefined);
   rows = [candidate, { ...candidate, providerId: '43', url: 'https://mp3d.jamendo.com/?trackid=43',

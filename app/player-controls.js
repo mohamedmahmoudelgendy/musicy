@@ -1,4 +1,3 @@
-import { showOfflineSave } from './offline-audio.js';
 import { els } from './app-dom.js';
 import { persist, state } from './app-state.js';
 import { saveResumePosition } from './storage.js';
@@ -22,11 +21,11 @@ function updateListShuffleButton(button) {
   const active = player.shuffleActive;
   const tracks = getTracks() || [];
   const offline = networkMode() === 'offline';
-  const local = tracks.filter(track => (offline || track?.sourceType === 'device')
+  const local = tracks.filter(track => (offline || track?.playlistOrigin || track?.sourceType === 'device')
     && isCatalogTrack(track) && track.playable !== false);
   button.disabled = isLoading?.() || (!active && local.length < 2);
   button.setAttribute('aria-pressed', String(active));
-  const description = t(active ? 'Restore upcoming order' : offline ? 'Shuffle tracks' : 'Shuffle local tracks');
+  const description = t(active ? 'Restore upcoming order' : offline || tracks.some(track => track.playlistOrigin) ? 'Shuffle tracks' : 'Shuffle local tracks');
   button.title = description;
   button.setAttribute('aria-label', description);
 }
@@ -127,14 +126,6 @@ export function bindPlayerControls(player, { toggleLike, openPlaylistPicker }) {
   updateShuffleControls();
   bindFullscreen(els.fullscreenBtn);
 
-  const saveOffline = document.getElementById('deckSaveOfflineBtn');
-  saveOffline.onclick = () => {
-    const track = state.queue[state.currentIndex];
-    if (track) void showOfflineSave([{ ...track }]);
-  };
-  document.addEventListener('musicy-playback-state', ({ detail }) => {
-    saveOffline.disabled = !detail.id;
-  });
   els.deckLikeBtn.addEventListener('click', () => {
     const cur = state.queue[state.currentIndex];
     if (cur) toggleLike(cur);

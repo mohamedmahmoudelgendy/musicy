@@ -579,3 +579,20 @@ test('desktop keeps the original no-retry lookup path after a provider error', a
   assert.deepEqual(requests.map(request => request.provider), [null, 'audius', 'jamendo']);
   assert.equal(listened.length, 1);
 });
+
+test('Android recovers a mid-song network failure at the same queue occurrence', async t => {
+  const fixture = chartLookupFixture(t, (_provider, title) => fixtureSource(title), undefined, true);
+  await flush();
+  const { audio, player, loads, state } = fixture;
+  const uid = state.queue[0].uid;
+  audio.currentTime = 62;
+  audio.error = { code: 2 };
+  player.handleAudioError();
+  await flush();
+  assert.equal(player.snapshot.uid, uid);
+  assert.equal(state.currentIndex, 0);
+  assert.equal(loads.length, 2);
+  assert.equal(audio.currentTime, 62);
+  assert.equal(player.snapshot.playing, true);
+  player.clearQueue();
+});

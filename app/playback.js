@@ -355,7 +355,7 @@ export class Playback {
 
   shuffleTrackList(tracks) {
     const valid = (Array.isArray(tracks) ? tracks : [])
-      .filter(track => (track.sourceType === 'device' || isChartReference(track) || track.chartOrigin || networkMode() === 'offline') && isCatalogTrack(track) && track.playable !== false);
+      .filter(track => (track.sourceType === 'device' || track.playlistOrigin || isChartReference(track) || track.chartOrigin || networkMode() === 'offline') && isCatalogTrack(track) && track.playable !== false);
     if (valid.length < 2) return;
     const entries = valid.map(makeQueueEntry);
     ensureQueueUids(entries);
@@ -370,7 +370,7 @@ export class Playback {
       return;
     }
     const valid = (Array.isArray(tracks) ? tracks : [])
-      .filter(track => (track.sourceType === 'device' || isChartReference(track) || track.chartOrigin || networkMode() === 'offline') && isCatalogTrack(track) && track.playable !== false);
+      .filter(track => (track.sourceType === 'device' || track.playlistOrigin || isChartReference(track) || track.chartOrigin || networkMode() === 'offline') && isCatalogTrack(track) && track.playable !== false);
     if (valid.length < 2) return;
     // When the collection is already the queue, keep the current occurrence,
     // current time, running decoder, and played history exactly where they are.
@@ -602,6 +602,25 @@ export class Playback {
     const denied = name === 'NotAllowedError';
     attempt.diagnostics?.record('failed', { code: this.#audio.error?.code || 0,
       phase: run.source ? 'playback' : 'selection', denied, timedOut: name === 'TimeoutError' });
+    // Startup deadlines expire during long playback. A later network error
+    // needs a fresh request for this occurrence, not a skip to the next one.
+    if (this.#adaptiveAndroid && run.started && run.network && !attempt.reconnected
+        && (error?.code === 2 || name === 'NetworkError') && playbackNetworkAvailable()) {
+      const position = this.#audio.currentTime || run.restoreTime || 0;
+      attempt.reconnected = true;
+      attempt.selectedAt = performance.now();
+      attempt.deadline = undefined;
+      attempt.preparedRecordingCandidate = undefined;
+      attempt.retryBudget = { delays: [300, 700] };
+      attempt.networkController?.abort();
+      attempt.diagnostics?.record('retry');
+      this.#status = 'loading';
+      this.#resetAudioSource();
+      this.#view.showTrackLoading();
+      this.notifyPlaybackState();
+      void this.#runAttempt(attempt, position);
+      return;
+    }
     if (denied || name === 'AbortError' || error?.code === 1) {
       this.#status = 'paused';
       if (denied) {

@@ -391,10 +391,7 @@ with sync_playwright() as p:
     assert page.evaluate('2.9 <= fixture.audio.currentTime < 3.6')
     assert page.evaluate("fixture.audio.src.startsWith('blob:')")
     page.locator('#mobilePlayerOpenBtn').click()
-    page.locator('#deckSaveOfflineBtn').click()
-    saved_dialog = page.get_by_role('dialog', name='Save for offline')
-    saved_dialog.get_by_text('Saved on this device.').wait_for()
-    saved_dialog.get_by_role('button', name='Close').click()
+    assert page.locator('#deckSaveOfflineBtn').count() == 0
     page.locator('#mobilePlayerCloseBtn').click()
 
     assert not errors, errors
@@ -511,29 +508,8 @@ with sync_playwright() as p:
 
     page.locator('#chartRows [data-chart-play]').first.click()
     playing(0)
-    page.locator('#deckSaveOfflineBtn').click()
-    save = page.get_by_role('dialog', name='Save for offline')
-    save.wait_for()
+    assert page.locator('#deckSaveOfflineBtn').count() == 0
     assert not any('/api/authorized-download?' in url for url in requests)
-    confirmations = []
-    def accept_limited_connection(dialog):
-        confirmations.append(dialog.type)
-        dialog.accept()
-    page.once('dialog', accept_limited_connection)
-    save.get_by_role('button', name='Start saving').click()
-    assert confirmations == ['confirm']
-    save.get_by_text('Saved 1 of 1 recordings · 0 unavailable · 0 failed').wait_for()
-    assert sum('/api/authorized-download?' in url for url in requests) == 1
-    save.get_by_role('button', name='Close').click()
-    assert page.evaluate('async () => (await fixture.catalogStore.savedAudio()).length') == 1
-    page.reload()
-    page.wait_for_function('window.fixture !== undefined')
-    page.locator('button[data-chart-id="trending-now"]').click()
-    start = len(requests)
-    page.locator('#chartRows [data-chart-play]').first.click()
-    playing(0)
-    assert page.evaluate('fixture.audio.src.startsWith("blob:")')
-    assert not any('/api/youtube-audio/' in url or '/api/global/search?' in url for url in requests[start:])
 
     assert not errors, errors
     assert all(urlsplit(url).netloc=='localhost' for url in requests),requests

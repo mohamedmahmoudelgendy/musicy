@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alpha-music-v19-preview.26';
+const CACHE_NAME = 'alpha-music-v19-preview.29';
 
 const APP_SHELL = [
   './',
@@ -40,7 +40,7 @@ const APP_SHELL = [
   './mobile-player.js',
   './mobile-player-styles.css',
   './mobile-styles.css',
-  './playback.js', './playback-preferences.js', './smart-offline.js', './smart-cache.js', './smooth-playback.js',
+  './playback.js', './playback-preferences.js', './smart-cache.js', './smooth-playback.js',
   './playback-diagnostics.js',
   './system-playback.js',
   './playback-queue.js',

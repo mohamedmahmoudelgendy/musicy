@@ -3,75 +3,12 @@ import { withTimeout } from './abort.js';
 import { catalogStore } from './catalog-store.js';
 import { isAlbumatyTrack } from './catalog.js';
 import { getLoadedLocalCatalog, loadLocalCatalog } from './local-catalog.js';
-import { limitedDownloadNetwork, mobileStandbyAllowed, networkMode, onlineTransitionAllowed, playbackNetworkAvailable } from './network-policy.js';
+import { mobileStandbyAllowed, networkMode, onlineTransitionAllowed, playbackNetworkAvailable } from './network-policy.js';
 import { selectPlaybackSource } from './playback-source.js';
-import { durationMatches, recordingFileKey, recordingFileMatchKey, recordingVersion } from './recording-match.js';
+import { durationMatches, recordingFileMatchKey, recordingVersion } from './recording-match.js';
 import { recordingMatchKey } from './search-keys.js';
 import { authorizedDownload, authorizedTransitionStream, takePlaybackRetry, waitForRecordingRetry } from './recording-audio.js';
-import { setInterfaceMessage, translate } from './interface-preferences.js';
 import { privateHistoryEnabled, privateHistoryRevision } from './storage.js';
-
-const supported = 'audio/*,.mp3,.m4a,.aac,.ogg,.opus,.flac,.wav';
-const maxBytes = 60 * 1024 * 1024;
-let notice;
-
-function show(message, values) {
-  if (!notice) {
-    notice = document.createElement('p');
-    notice.className = 'account-sync-notice';
-    notice.setAttribute('role', 'status');
-    document.body.append(notice);
-  }
-  setInterfaceMessage(notice, message, values);
-}
-
-export function chooseOfflineAudio(track, onSaved) {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = supported;
-  input.addEventListener('change', async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    try {
-      await saveOfflineAudio(track, file);
-      onSaved?.();
-      show('Saved “{title}” on this device.', { title: track.title });
-    } catch (error) {
-      show(error.message || 'Could not attach the audio file.');
-    }
-  }, { once: true });
-  input.click();
-}
-
-export async function saveOfflineAudio(track, file) {
-  if (track.sourceType === 'device') throw new Error('Import this file into your local library.');
-  if (!file.size || file.size > maxBytes) throw new Error('Choose an audio file up to 60 MB.');
-  const { parseBlob } = await import('./catalog-audio-tags.js');
-  const { common, format } = await parseBlob(file, { skipCovers: true, duration: true });
-  const catalog = await loadLocalCatalog().catch(() => null);
-  const recording = catalog?.recording(track.id) || track;
-  const artist = catalog?.artist(recording.artistId);
-  if (recordingVersion(recording).includes('preview')) throw new Error('Previews cannot be attached as recordings.');
-  const titles = [recording.title, ...(recording.aliases || [])].map(recordingMatchKey);
-  const artists = [track.artist, recording.artist, artist?.title, ...(artist?.aliases || [])].map(recordingMatchKey);
-  if (!common.title || !common.artist ||
-      !titles.includes(recordingMatchKey(common.title)) || !artists.includes(recordingMatchKey(common.artist))) {
-    throw new Error('The file tags must match this song and artist.');
-  }
-  if (!format.codec || !Number.isFinite(format.duration) || format.duration <= 0) throw Error('Unsupported audio format');
-  if (recordingVersion({ title: common.title, album: common.album }) !== recordingVersion(recording)
-    || (recording.duration > 0 && !durationMatches(recording.duration, format.duration))) {
-    throw Error('The file must be the same version of this recording.');
-  }
-  if (typeof Audio !== 'undefined') {
-    const { validateDecoding } = await import('./device.js');
-    const duration = await validateDecoding(file);
-    if (!durationMatches(format.duration, duration)) throw Error('Unsupported audio format');
-  }
-  const id = recordingFileKey(track);
-  await catalogStore.saveFile(id, { ...offlineRecordingEntry(track), duration: format.duration,
-    blob: file, provenance: 'user-attachment' });
-}
 
 export async function resolveRecording(track, signal, options) {
   return selectPlaybackSource(track, signal, {
@@ -261,21 +198,15 @@ async function* candidates(track, indexed, artist, signal, { diagnostics, retryB
   }
 }
 
-export function offlineRecordingEntry(track) {
-  return { title: track.title, artist: track.artist, album: track.album, duration: track.duration,
-    variant: recordingVersion(track), matchKey: recordingFileMatchKey(track), local: true };
-}
-
-export async function authorizedRecordingDownloads(track, signal, { automatic = false } = {}) {
+async function transitionCandidates(track, signal) {
   if (recordingVersion(track).includes('preview') || !track.artist || !track.title) return [];
-  const params = new URLSearchParams({ provider: 'jamendo', purpose: 'download', title: track.title, artist: track.artist });
-  if (automatic) params.set('automatic', '1');
+  const params = new URLSearchParams({ provider: 'jamendo', purpose: 'transition', title: track.title, artist: track.artist });
   const response = await fetch('/api/candidates?' + params, { signal: withTimeout(signal, 8000) });
-  if (!response.ok) throw Error('Could not check download permissions.');
+  if (!response.ok) throw Error('Could not check transition availability.');
   const rows = await response.json();
   const seen = new Set();
   return (Array.isArray(rows) ? rows : []).filter(row => authorizedDownload(row)
-    && (!automatic || (row.permission === SMART_PERMISSION && /^[1-9][0-9]*$/.test(row.providerId)))
+    && ((row.permission === SMART_PERMISSION && /^[1-9][0-9]*$/.test(row.providerId)))
     && recordingFileMatchKey(row) === recordingFileMatchKey(track)
     && (!(track.duration > 0) || durationMatches(track.duration, Number(row.duration)))
     && (!track.album || !row.album || recordingMatchKey(track.album) === recordingMatchKey(row.album))
@@ -284,107 +215,7 @@ export async function authorizedRecordingDownloads(track, signal, { automatic = 
 
 export async function resolveTransitionStream(track, signal) {
   if (!onlineTransitionAllowed() || track.sourceType === 'device' || !(track.duration > 0)) return;
-  const sources = await authorizedRecordingDownloads(track, signal, { automatic: true });
+  const sources = await transitionCandidates(track, signal);
   signal.throwIfAborted();
   if (onlineTransitionAllowed() && sources.length === 1 && authorizedTransitionStream(sources[0])) return sources[0];
-}
-
-export async function showOfflineSave(tracks) {
-  const existing = document.getElementById('offlineSaveDialog');
-  if (existing || !tracks.length) return;
-  const [{offlineSaveEntries, runOfflineSave}, {el}] = await Promise.all([import('./device.js'), import('./ui-elements.js')]);
-  if (document.getElementById('offlineSaveDialog')) return;
-  const entries = offlineSaveEntries(tracks);
-  const dialog = el('dialog', 'modal-dialog offline-save-dialog');
-  const card = el('div', 'modal-card');
-  dialog.id = 'offlineSaveDialog';
-  dialog.setAttribute('aria-labelledby', 'offlineSaveTitle');
-  const heading = el('h2', 'modal-title');
-  heading.id = 'offlineSaveTitle';
-  setInterfaceMessage(heading, 'Save for offline');
-  const intro = el('p', 'modal-sub');
-  setInterfaceMessage(intro, 'Only provider-approved downloads can be saved. You can also attach a matching audio file.');
-  const warning = el('p', 'modal-sub');
-  setInterfaceMessage(warning, 'This connection may be limited. Downloads may use mobile data.');
-  warning.hidden = networkMode() === 'offline' || !limitedDownloadNetwork();
-  const summary = el('p', 'modal-sub');
-  summary.setAttribute('role', 'status');
-  const detail = el('p', 'modal-sub');
-  detail.setAttribute('role', 'status');
-  const actions = el('div', 'offline-save-actions');
-  const submit = el('button', 'btn btn-primary');
-  const close = el('button', 'btn btn-secondary');
-  submit.type = close.type = 'button';
-  const attach = el('button', 'btn btn-secondary');
-  attach.type = 'button';
-  setInterfaceMessage(attach, 'Attach offline audio');
-  attach.hidden = entries.length !== 1 || entries[0].track.sourceType === 'device';
-  attach.onclick = () => chooseOfflineAudio(entries[0].track, () => {
-    entries[0].status = 'saved';
-    render(entries[0]);
-  });
-  actions.append(submit, attach, close);
-  card.append(heading, intro, warning, summary, detail, actions);
-  dialog.append(card);
-  document.body.append(dialog);
-  let controller;
-  const onOffline = () => {
-    if (networkMode() === 'offline') controller?.abort();
-  };
-  document.addEventListener('musicy-network-policy', onOffline);
-
-  function render(entry, bytes) {
-    const count = status => entries.filter(item => item.status === status).length;
-    setInterfaceMessage(summary, 'Saved {saved} of {total} recordings · {unavailable} unavailable · {failed} failed', {
-      saved: count('saved'), total: entries.length, unavailable: count('unavailable'), failed: count('failed')
-    });
-    if (bytes) setInterfaceMessage(detail, 'Download size · {size} MB', { size: (bytes / 1_000_000).toFixed(2) });
-    else if (entry?.message) setInterfaceMessage(detail, entry.message);
-    else if (entry?.status === 'pending') setInterfaceMessage(detail, 'Checking recording…');
-    else if (entry?.status === 'saved') setInterfaceMessage(detail, 'Saved on this device.');
-    else if (entry?.status === 'unavailable' && entries.length === 1 && !attach.hidden) {
-      setInterfaceMessage(detail, 'No single authorized download was found. You can attach a matching audio file.');
-    }
-    else if (entry) setInterfaceMessage(detail, '');
-    const pending = count('pending');
-    setInterfaceMessage(submit, pending === entries.length ? 'Start saving' : pending ? 'Continue saving' : 'Retry failed downloads');
-    setInterfaceMessage(close, controller ? 'Cancel' : 'Close');
-    attach.disabled = Boolean(controller);
-    submit.disabled = Boolean(controller) || !(pending || count('failed'));
-  }
-
-  submit.onclick = async () => {
-    if (controller) return;
-    if (networkMode() !== 'offline' && limitedDownloadNetwork()
-        && entries.some(entry => entry.track.sourceType !== 'device' && ['pending', 'failed'].includes(entry.status))
-        && !confirm(translate('Save on this connection? Downloads may use mobile data.'))) return;
-    controller = new AbortController();
-    render();
-    const pending = entries.filter(entry => entry.status === 'pending');
-    await runOfflineSave(pending.length ? pending : entries, controller.signal, render);
-    if (controller.signal.aborted) setInterfaceMessage(detail, 'Saving cancelled.');
-    controller = undefined;
-    render();
-  };
-  const cancel = () => controller ? controller.abort() : dialog.close();
-  close.onclick = cancel;
-  dialog.addEventListener('cancel', event => { event.preventDefault(); cancel(); });
-  dialog.addEventListener('close', () => {
-    document.removeEventListener('musicy-network-policy', onOffline);
-    dialog.remove();
-  }, { once: true });
-  render();
-  dialog.showModal();
-  if (entries.length === 1) {
-    const [entry] = entries;
-    const signal = AbortSignal.timeout(5000);
-    try {
-      const local = await resolveRecording(entry.track, signal, { localOnly: true });
-      if (dialog.open && !controller && local.blob?.size && !local.temporary) {
-        entry.status = 'saved';
-        attach.hidden = true;
-        render(entry);
-      }
-    } catch {}
-  }
 }

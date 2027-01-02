@@ -36,7 +36,6 @@ export function setFadeSeconds(value, storage = globalThis.localStorage) {
 }
 
 const keys = Object.freeze({
-  smartOffline: 'musicy-smart-offline',
   smoothTransitions: 'musicy-smooth-transitions'
 });
 
