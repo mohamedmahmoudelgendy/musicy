@@ -1,3 +1,4 @@
+import { allowArtwork } from './network-policy.js';
 const chunkBytes = 192 * 1024;
 const maxBytes = 60 * 1024 * 1024;
 const maxTracks = 6;
@@ -63,7 +64,7 @@ export async function prepareLocalPlayback({ entries, selected, repeat, position
         if (!native.append(token, offset, encodeChunk(bytes))) throw cannotPrepare();
       }
       if (!native.stage(token, expected, track.title.slice(0, 240), (track.artist || '').slice(0, 240),
-          track.id, track.uid || '')) throw cannotPrepare();
+          track.id, track.uid || '', track.artworkUrl ? new URL(track.artworkUrl, location.href).href : '')) throw cannotPrepare();
     }
     return {
       cancel,

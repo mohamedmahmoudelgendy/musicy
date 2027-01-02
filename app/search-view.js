@@ -367,7 +367,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum, se
     let precise;
     if (sourceTrack) {
       try {
-        const details = await loadAlbumatyTrack(sourceTrack.id, withTimeout(signal, 8000));
+        const details = await loadAlbumatyTrack(sourceTrack.id, withTimeout(signal, 8000), sourceTrack);
         if (details.albumId && (!details.album || albumTitleKey(details.album) === titleKey)) {
           precise = { ...item, id: details.albumId, title: details.album || item.title };
         }
@@ -474,7 +474,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum, se
     renderSearchResults();
     if (networkMode() === 'offline' || !navigator.onLine) {
       pending = undefined;
-      if (kind !== 'artist') tracks = fallback.length ? fallback : session.catalog()?.directory(item.id)?.tracks || [];
+      if (kind !== 'artist') tracks = fallback.length ? fallback : session.catalog()?.albumDirectory(item.id)?.tracks || session.catalog()?.directory(item.id)?.tracks || [];
       if (kind !== 'artist' && tracks.length) showTrackCount();
       else if (!artist) els.searchStatus.textContent = 'No saved data for this collection.';
       renderSearchResults();
@@ -494,6 +494,7 @@ export function createSearchView({ buildTrackRow, player, setView, saveAlbum, se
         selection.artworkUrl = directory.artworkUrl || resolved.artworkUrl;
         resolveCollectionHistory('album', item, resolved);
         tracks = directory.tracks;
+        session.catalog()?.rememberAlbum(resolved, directory);
         showTrackCount();
         pending = undefined;
         renderSearchResults();

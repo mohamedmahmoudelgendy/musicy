@@ -13,8 +13,20 @@ export function bindPreferences(options) {
   const settings = document.querySelector('#settingsDialog');
   bindInterfacePreferences(settings);
   bindNetworkUsage();
+  const external = settings.querySelector('#musicyExternalControls');
+  const externalKey = 'musicy-external-controls';
+  const applyExternal = () => {
+    const enabled = localStorage.getItem(externalKey) !== '0';
+    external.checked = enabled;
+    window.MusicyPlayback?.setExternalControls?.(enabled);
+  };
+  applyExternal();
+  external.onchange = () => {
+    localStorage.setItem(externalKey, external.checked ? '1' : '0');
+    applyExternal();
+  };
   for (const [preference, id] of Object.entries({
-    smartOffline: '#musicySmartOffline', smoothTransitions: '#musicySmoothTransitions'
+    smoothTransitions: '#musicySmoothTransitions'
   })) {
     const control = settings.querySelector(id);
     control.checked = playbackPreference(preference);

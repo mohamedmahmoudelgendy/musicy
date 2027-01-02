@@ -377,13 +377,19 @@
 }
 
 .mobile-search-history,
-.mobile-new-releases,
 .mobile-library-filter,
 .mobile-library-groups,
 #mobileLibrarySort,
 #mobileSavedTracks {
   display: none;
 }
+
+.mobile-new-releases:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 12px;
+}
+.mobile-new-releases > :not(.mobile-library-row) { grid-column: 1 / -1; }
 
 @media (max-width:819px), (max-width:950px) and (max-height:540px) and (pointer:coarse) {
   .app-header {

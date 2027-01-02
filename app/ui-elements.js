@@ -64,6 +64,13 @@ export function setArtworkImage(image, source, fallback = '') {
     image.loading = 'lazy';
     image.decoding = 'async';
     image.addEventListener('error', () => {
+      // Some image hosts do not allow canvas access. Render normally in that case.
+      if (image.crossOrigin === 'anonymous') {
+        const src = image.getAttribute('src');
+        image.removeAttribute('crossorigin');
+        if (src) { image.removeAttribute('src'); image.src = src; }
+        return;
+      }
       const failed = image.getAttribute('src');
       if (failed) state.failed.add(failed);
       applyArtworkImage(image, state);
@@ -90,7 +97,10 @@ export function setArtworkImage(image, source, fallback = '') {
 function applyArtworkImage(image, state) {
   const src = state.sources.find(source => !state.failed.has(source)
     && allowArtwork(source, undefined, { visible: state.visible }));
-  if (src && image.getAttribute('src') !== src) image.src = src;
+  if (src && image.getAttribute('src') !== src) {
+    if (globalThis.window?.MusicyPlayback?.cacheArtwork && /^https?:/.test(src)) image.crossOrigin = 'anonymous';
+    image.src = src;
+  }
   else if (!src) image.removeAttribute('src');
   image.classList.toggle('artwork-empty', !src);
 }

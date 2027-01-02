@@ -70,67 +70,38 @@ test('History migration combines both saved artist rows while leaving independen
   assert.deepEqual(listeningHistory[0].plays, [10, 8, 5]);
 });
 
-test('Both artist entry points request both catalogs and each cursor advances its own section', async () => {
+test('Artist pages and cursors use YouTube Music only', async () => {
   const original = globalThis.fetch;
   const requests = [];
-  let failYoutube = false;
   globalThis.fetch = async url => {
     requests.push(String(url));
-    const query = new URL(String(url), 'http://localhost').searchParams;
-    const cursor = query.get('cursor');
-    function ok(json) { return { ok: true, json: async () => json }; }
-    if (cursor === 'albums-1') return ok({ section: 'albums', items: [{id:'yt-release-2',title:'Older release'}], status:'ready', nextCursor:null });
-    if (cursor === 'songs-1') return ok({ section: 'songs', items: [{id:'yt-track-2',title:'Another recording'}], status:'ready', nextCursor:null });
-    if (String(url).startsWith('/api/global/artist/')) {
-      if (failYoutube) return { ok: false, status: 503 };
-      return ok({ albums: [{id:'yt-release-1',title:'First release'}], tracks: [{id:'yt-track-1',title:'First recording'}],
-        artworkUrl: youtube.artworkUrl, coverage: [
-          {section:'albums',status:'partial',nextCursor:'albums-1'},
-          {section:'songs',status:'partial',nextCursor:'songs-1'}
-        ] });
-    }
-    if (String(url).startsWith('/api/albumaty/collections/artist/')) {
-      return ok({ albums: [{id:'22',title:'Other release'}], tracks: [{id:'42',title:'Other recording'}],
-        artworkUrl: albumaty.artworkUrl });
-    }
-    if (String(url).startsWith('/api/mb/artist/')) return ok({ tracks:[], albums:[] });
-    throw new Error('Unexpected request ' + url);
+    const cursor = new URL(String(url), 'http://localhost').searchParams.get('cursor');
+    return { ok: true, json: async () => cursor
+      ? { section: 'albums', items: [{ id: 'yt-release-2', title: 'Older release' }], status: 'ready' }
+      : { albums: [{ id: 'yt-release-1', title: 'First release' }], tracks: [{ id: 'yt-track-1', title: 'First' }],
+          coverage: [{ section: 'albums', status: 'partial', nextCursor: 'albums-1' }] } };
   };
   try {
     const signal = new AbortController().signal;
-    const fromArabic = await loadArtistDirectory(albumaty, signal);
-    const fromLatin = await loadArtistDirectory(youtube, signal);
-    const items = directory => [...directory.albums, ...directory.tracks].map(row => row.id).sort();
-    assert.deepEqual(items(fromArabic), items(fromLatin));
-    assert.equal(fromArabic.artworkUrl, youtube.artworkUrl);
-    assert.equal(fromLatin.artworkUrl, youtube.artworkUrl);
-    assert.deepEqual(requests.filter(url => url.includes('/api/global/artist/')), [
-      '/api/global/artist/' + officialChannel, '/api/global/artist/' + officialChannel
-    ]);
-    const page = fromArabic.coverage.find(entry => entry.provider === 'youtube' && entry.section === 'albums');
-    const nextAlbums = await loadArtistPage(albumaty, fromArabic, page, signal);
-    const songPage = nextAlbums.coverage.find(entry => entry.provider === 'youtube' && entry.section === 'songs');
-    const nextSongs = await loadArtistPage(albumaty, nextAlbums, songPage, signal);
-    assert.equal(nextSongs.albums.length, 3);
-    assert.equal(nextSongs.tracks.length, 3);
-    assert.ok(nextSongs.coverage.every(entry => !entry.nextCursor));
-    failYoutube = true;
-    const recovered = await loadArtistDirectory(youtube, signal, undefined, nextSongs);
-    assert.deepEqual(items(recovered), items(nextSongs));
-    assert.equal(recovered.coverage.find(entry => entry.provider === 'youtube').status, 'unavailable');
-    const uncachedFailure = await loadArtistDirectory(youtube, signal);
-    assert.deepEqual(uncachedFailure.albums.map(row => row.id), ['22']);
+    const page = await loadArtistDirectory(youtube, signal);
+    const next = await loadArtistPage(youtube, page, page.coverage[0], signal);
+    assert.equal(next.albums.length, 2);
+    assert.ok(requests.every(url => url.startsWith('/api/global/artist/')));
+    assert.ok(isFreshArtistDirectory(youtube, next));
   } finally { globalThis.fetch = original; }
 });
 
-test('A shared release retains tracks from both providers when opened', async () => {
+test('A collection opens its YouTube release without querying legacy providers', async () => {
   const original = globalThis.fetch;
-  globalThis.fetch = async url => ({ ok:true, json:async () => ({ albums: [], tracks: String(url).startsWith('/api/global/')
-    ? [{id:'yt-track-3',title:'Other track',sourceLabel:'YouTube Music'}]
-    : [{id:'10',title:'Only in Albumaty'}] }) });
+  const requests = [];
+  globalThis.fetch = async url => {
+    requests.push(String(url));
+    return { ok: true, json: async () => ({ tracks: [{ id: 'yt-track-3', title: 'Track' }] }) };
+  };
   try {
-    const directory = await loadAlbumatyCollection('album',{id:'9',sourceIds:['9','yt-release'],title:'Shared release'},new AbortController().signal);
-    assert.deepEqual(directory.tracks.map(row => row.id), ['albumaty-10', 'yt-track-3']);
+    const result = await loadAlbumatyCollection('album', { id: 'yt-release', title: 'Release' }, new AbortController().signal);
+    assert.deepEqual(result.tracks.map(row => row.id), ['yt-track-3']);
+    assert.deepEqual(requests, ['/api/global/album/release']);
   } finally { globalThis.fetch = original; }
 });
 

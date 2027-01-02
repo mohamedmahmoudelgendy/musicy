@@ -55,6 +55,10 @@ public final class PlaybackNotification implements AutoCloseable {
         contentIntent = PendingIntent.getActivity(activity, 0, open, PendingIntent.FLAG_IMMUTABLE);
         session.setSessionActivity(contentIntent);
         session.setCallback(new MediaSession.Callback() {
+            @Override public boolean onMediaButtonEvent(Intent intent) {
+                if (!ArtworkStore.externalEnabled(activity) && ArtworkStore.externalButton(intent)) return true;
+                return super.onMediaButtonEvent(intent);
+            }
             @Override public void onPlay() { dispatch("play", 0); }
             @Override public void onPause() { dispatch("pause", 0); }
             @Override public void onSkipToNext() { dispatch("next", 0); }
@@ -111,6 +115,21 @@ public final class PlaybackNotification implements AutoCloseable {
             && (current.optBoolean("playing") || current.optBoolean("buffering"));
     }
 
+    @JavascriptInterface public void setExternalControls(boolean enabled) {
+        activity.getSharedPreferences("musicy-media-controls", Context.MODE_PRIVATE)
+            .edit().putBoolean("external", enabled).apply();
+    }
+
+    @JavascriptInterface public void cacheArtwork(String key, String encoded) {
+        ArtworkStore.save(activity, key, encoded);
+        main.post(() -> {
+            if (!closed && key.equals(artworkUrl) && artwork == null) {
+                artwork = ArtworkStore.load(activity, key);
+                publish();
+            }
+        });
+    }
+
     @JavascriptInterface public void update(String json) {
         if (json == null || json.length() > 16_384) return;
         main.post(() -> {
@@ -139,44 +158,7 @@ public final class PlaybackNotification implements AutoCloseable {
     private void updateArtwork(String url) {
         if (url.equals(artworkUrl)) return;
         artworkUrl = url;
-        artwork = null;
-        if (url.isEmpty()) return;
-        // Web player handles artwork. Never duplicate a remote image transfer in the notification.
-        // Only decode packaged local assets (no API/proxy requests), with a bounded payload.
-        artworkWorker.execute(() -> {
-            Bitmap cover = null;
-            try {
-                URI address = URI.create(url);
-                if ("http".equals(address.getScheme()) && "127.0.0.1".equals(address.getHost())
-                        && address.getPort() == 41735 && address.getPath() != null
-                        && !address.getPath().startsWith("/api/")) {
-                    URLConnection connection = address.toURL().openConnection();
-                    connection.setConnectTimeout(2000);
-                    connection.setReadTimeout(2000);
-                    try (InputStream input = connection.getInputStream(); java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
-                        byte[] buffer = new byte[4096]; int count;
-                        while ((count = input.read(buffer)) != -1) {
-                            if (output.size() + count > 524288) return;
-                            output.write(buffer, 0, count);
-                        }
-                        byte[] bytes = output.toByteArray();
-                        BitmapFactory.Options limits = new BitmapFactory.Options(); limits.inJustDecodeBounds = true;
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, limits);
-                        if (limits.outWidth <= 0 || limits.outHeight <= 0) return;
-                        limits.inSampleSize = Math.max(1, (Math.max(limits.outWidth, limits.outHeight) + 511) / 512);
-                        limits.inJustDecodeBounds = false;
-                        cover = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, limits);
-                    }
-                }
-            } catch (Exception ignored) {}
-            Bitmap result = cover;
-            main.post(() -> {
-                if (!closed && artworkUrl.equals(url)) {
-                    artwork = result;
-                    publish();
-                }
-            });
-        });
+        artwork = ArtworkStore.load(activity, url);
     }
 
     private void publish() {

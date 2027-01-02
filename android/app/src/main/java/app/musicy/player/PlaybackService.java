@@ -62,6 +62,7 @@ public final class PlaybackService extends Service {
         sleepAt = 0;
         pause(false);
     };
+    private android.graphics.Bitmap artwork;
     private String title = "";
     private String artist = "";
     private float volume = 0.85f;
@@ -141,6 +142,10 @@ public final class PlaybackService extends Service {
         session = new MediaSession(this, "Musicy local audio");
         session.setSessionActivity(openApp());
         session.setCallback(new MediaSession.Callback() {
+            @Override public boolean onMediaButtonEvent(Intent intent) {
+                if (!ArtworkStore.externalEnabled(PlaybackService.this) && ArtworkStore.externalButton(intent)) return true;
+                return super.onMediaButtonEvent(intent);
+            }
             @Override public void onPlay() { play(); }
             @Override public void onPause() { pause(false); }
             @Override public void onStop() { stopSelf(); }
@@ -227,6 +232,7 @@ public final class PlaybackService extends Service {
         if (next == null) { stopSelf(); return; }
         title = entry.getString("title", "");
         artist = entry.getString("artist", "");
+        artwork = ArtworkStore.load(this, entry.getString("artwork", ""));
         if (!entry.getString("uid", "").equals(sleepUid)) sleepUid = "";
         playWhenReady = autoPlay && (sleepAt == 0 || System.currentTimeMillis() < sleepAt);
         publish(PlaybackState.STATE_BUFFERING);
@@ -340,10 +346,12 @@ public final class PlaybackService extends Service {
         if (!active) return;
         boolean playing = state == PlaybackState.STATE_PLAYING;
         boolean buffering = state == PlaybackState.STATE_BUFFERING;
-        session.setMetadata(new MediaMetadata.Builder()
+        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, prepared ? player.getDuration() : 0).build());
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, prepared ? player.getDuration() : 0);
+        if (artwork != null) metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork);
+        session.setMetadata(metadata.build());
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP;
         boolean previous = canAdvance(-1);
         boolean next = canAdvance(1);
@@ -360,6 +368,7 @@ public final class PlaybackService extends Service {
             .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken())
                 .setShowActionsInCompactView(previous && next ? new int[] {0, 1, 2} :
                     previous || next ? new int[] {0, 1} : new int[] {0}));
+        if (artwork != null) notification.setLargeIcon(artwork);
         if (previous) notification.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous,
             getString(R.string.playback_previous), command(PREVIOUS, 3)).build());
         notification.addAction(new Notification.Action.Builder(

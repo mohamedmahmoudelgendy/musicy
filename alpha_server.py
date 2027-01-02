@@ -1,5 +1,6 @@
 """Alpha Music local web player. Bind only to the loopback interface."""
 import albumaty_provider
+import metadata_catalog
 import providers
 import network_usage
 import json
@@ -272,6 +273,17 @@ class Handler(SimpleHTTPRequestHandler):
             super().do_HEAD()
 
     def do_POST(self):
+        if self.path == '/api/catalog/metadata':
+            if not self.local_origin_allowed() or self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                return self.send_data(403, {'error': 'Local JSON required'})
+            try:
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 0 < size <= 2 * 1024 * 1024:
+                    return self.send_data(413, {'error': 'Invalid metadata size'})
+                metadata_catalog.save(json.loads(self.rfile.read(size)))
+                return self.send_data(200, {})
+            except (ValueError, TypeError, KeyError):
+                return self.send_data(400, {'error': 'Invalid metadata'})
         # A local pacing hint only. Never resolve or request the supplied path.
         path = self.headers.get('X-Musicy-Audio', '')
         if (not self.on_android or not self.local_origin_allowed()
@@ -402,9 +414,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_data(200, providers.candidates(provider, title, artist_name))
             if path.path == '/api/global/artist-releases':
                 ids = tuple(query.get('artist', []))
-                if not 1 <= len(ids) <= 3 or not all(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', item) for item in ids):
+                if not 1 <= len(ids) <= 3 or not all(re.fullmatch(r'UC[A-Za-z0-9_-]{22}', item) for item in ids):
                     return self.send_data(400, {'error': 'Invalid artist identifiers'})
-                return self.send_data(200, catalog_service.recent_artist_releases(ids))
+                return self.send_data(200, catalog_service.youtube_artist_releases(ids))
             if path.path == '/api/global/explore':
                 return self.send_data(200, catalog_service.explore(int(time.time() // 900)))
             if path.path == '/api/global/browse':
@@ -414,6 +426,8 @@ class Handler(SimpleHTTPRequestHandler):
                     result = catalog_service.browse(section, key, int(time.time() // (900 if section == 'charts' else 3600)))
                     return self.send_data(200, result)
                 return self.send_data(400, {'error': 'Unknown music collection'})
+            if path.path == '/api/catalog/metadata':
+                return self.send_data(200, metadata_catalog.snapshot())
             if path.path=='/api/global/search':
                 return self.send_data(200,catalog_service.search(parameter(query, 'q', 120)))
             match=re.fullmatch(r'/api/global/(artist|album)/([\w-]{5,100})',path.path)

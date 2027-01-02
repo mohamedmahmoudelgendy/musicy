@@ -1,91 +1,39 @@
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { createSearchSession } from '../app/search-session.js';
-const tick = () => new Promise(r=>setTimeout(r,5));
-const empty = () => ({songs:{tracks:[]},artists:[],albums:[]});
-const results = [];
-const calls = [];
-const aliasCalls=[];
-let mode='normal';
-const events=new EventTarget();
-const local={artists:[],albums:[],tracks:[],bestArtist:null,bestTrack:null};
-let merges=0;
-const catalog = {find(q){return q==='Local Star' ? {...local, bestArtist:{title:q,id:'local-star',artistId:'local-star'}, artists:[{title:q,id:'local-star',artistId:'local-star'}]} : local;}, albumsMatching(){return[];},intent(){},merge(raw){merges++;return raw;}};
-const deferred = (queries, key, signal, partial) => new Promise((resolve,reject)=>queries.push({key,signal,resolve,reject,partial}));
-const dependencies={loadCatalog:async()=>catalog,search:(q,s,intent,partial)=>deferred(calls,q,s,partial),fetch:(q,{signal})=>deferred(aliasCalls,q,signal),mode:()=>mode,online:()=>true,events,debounceMs:1};
-const session=createSearchSession((r)=>results.push(r),()=>0, dependencies);
-const originalAny=AbortSignal.any;
-AbortSignal.any=undefined;
-function artist(title,id){return {songs:{tracks:[]},artists:[{title,id,artistId:id}],albums:[]};}
-try {
- session.start('Earlier Name','all',true); await tick();
- assert.equal(calls.length,1);
- session.start('Later Name','all',true); await tick();
- assert.equal(calls.length,2);
- assert.ok(calls[0].signal.aborted);
- calls[0].resolve(artist('Earlier Name','old')); await tick();
- assert.equal(merges,0);
- calls[1].resolve(artist('Later Name','new')); await tick();
- assert.equal(results.at(-1).artists[0].id,'new');
- assert.equal(merges,1);
- session.start('Later Name','artist',true); await tick();
- assert.equal(calls.length,2);
- session.start('Another Name','all',true); await tick();
- session.start('Another Name','artist',true); await tick();
- assert.equal(calls.length,3);
- assert.ok(!calls[2].signal.aborted);
- calls[2].resolve(artist('Another Name','newer')); await tick();
- assert.equal(results.at(-1).artists[0].id,'newer');
- assert.equal(merges,2);
- session.start('Local Star','all',false); await tick();
- assert.equal(calls.length,3);
- assert.equal(results.at(-1).bestArtist.id,'local-star');
- session.start('Blank Fixture','all',true); await tick();
- calls[3].resolve(empty()); await tick();
- assert.equal(aliasCalls.length,1);
- session.start('Fresh Fixture','all',true); await tick();
- assert.ok(aliasCalls[0].signal.aborted);
- aliasCalls[0].resolve({ok:true,json:async()=>[{title:'Blank Fixture',id:'old-alias'}]});await tick();
- assert.notEqual(results.at(-1).artists[0]?.id,'old-alias');
- mode='offline';
- events.dispatchEvent(new Event('musicy-network-policy')); await tick();
- assert.ok(calls[4].signal.aborted);
- calls[4].resolve(artist('Fresh Fixture','old-mode'));await tick();
- assert.notEqual(results.at(-1).artists[0]?.id,'old-mode');
- mode='saver'; session.start('Saver Fixture','all',false);await tick();
- assert.equal(calls.length,5);
- session.start('Saver Fixture','all',true);await tick();
- assert.equal(calls.length,6);
- session.stop();
- assert.ok(calls[5].signal.aborted);
- calls[5].resolve(empty());await tick();
- assert.equal(aliasCalls.length,1);
 
- // One provider or category can respond before the others while the user switches filters.
- const priorMerges = merges;
- const readyArtist = {title:'Progressive Fixture',id:'progressive',artistId:'progressive'};
- const readySong = {title:'Progressive Fixture',id:'progressive-song',sourceLabel:'YouTube Music'};
- session.start('Progressive Fixture','all',true); await tick();
- calls[6].partial({ ...empty(), artists:[readyArtist], sourceStates:{'YouTube Music':'loading',Albumaty:'ready'} });
- assert.equal(results.at(-1).artists[0].id,readyArtist.id);
- assert.equal(results.at(-1).pending,true);
- assert.equal(merges,priorMerges);
- session.start('Progressive Fixture','artist',false); await tick();
- assert.equal(calls.length,7);
- calls[6].resolve({ ...empty(), artists:[readyArtist], sourceStates:{'YouTube Music':'partial',Albumaty:'ready'},
-   categoryStates:{'YouTube Music':{artists:'ready',albums:'ready',songs:'unavailable'}} }); await tick();
- assert.equal(results.at(-1).status,'partial');
- assert.equal(results.at(-1).artists[0].id,readyArtist.id);
- assert.equal(results.at(-1).categoryStates['YouTube Music'].songs,'unavailable');
- assert.equal(merges,priorMerges);
- session.start('Progressive Fixture','all',true); await tick();
- assert.equal(calls.length,8);
- assert.equal(results.at(-1).artists[0].id,readyArtist.id);
- calls[7].resolve({ ...empty(), artists:[readyArtist], songs:{tracks:[readySong]},
-   sourceStates:{'YouTube Music':'ready',Albumaty:'ready'} }); await tick();
- assert.equal(results.at(-1).tracks[0].id,readySong.id);
- assert.equal(merges,priorMerges+1);
- session.start('Progressive Fixture','tracks',true); await tick();
- assert.equal(calls.length,8);
- assert.equal(results.at(-1).tracks[0].sourceLabel,'YouTube Music');
- console.log('Search fixtures passed, including source progress, partial retry, category status, filter changes, and complete cache reuse.');
-} finally { AbortSignal.any=originalAny; session.stop(); }
+const tick = () => new Promise(resolve => setTimeout(resolve, 10));
+const empty = () => ({ artists: [], tracks: [], albums: [], bestArtist: null, bestTrack: null });
+test('Local exact matches avoid network even on submit; an artist alone does not cover a song query', async () => {
+  const calls = [], results = [];
+  const catalog = {
+    find(query) {
+      if (query === 'Ramy Sabry') return { ...empty(), artists: [{title: query}], bestArtist: {title: query}, matchedArtist: true };
+      return { ...empty(), artists: [{title:'Ramy Sabry'}], matchedArtist: false, matchedTrack: false };
+    },
+    albumsMatching: () => [], intent: () => undefined, merge: result => result
+  };
+  const session = createSearchSession(result => results.push(result), () => 0, {
+    loadCatalog: async () => catalog, mode: () => 'normal', online: () => true, debounceMs: 1,
+    search: async query => { calls.push(query); return { artists: [], albums: [], songs: { tracks: [] } }; }
+  });
+  session.start('Ramy Sabry', 'all', true); await tick();
+  assert.equal(calls.length, 0);
+  session.start('Ramy Sabry missing song', 'tracks', true); await tick();
+  assert.deepEqual(calls, ['Ramy Sabry missing song']);
+  session.stop();
+});
+test('Offline mode and cancelled searches never issue or display stale network results', async () => {
+  let mode = 'offline', pending;
+  const calls = [], results = [];
+  const session = createSearchSession(result => results.push(result), () => 0, {
+    loadCatalog: async () => ({ find: empty, albumsMatching: () => [], intent: () => null, merge: x => x }),
+    mode: () => mode, online: () => true,
+    search: (query, signal) => { calls.push(signal); return new Promise(resolve => { pending = resolve; }); }
+  });
+  session.start('Offline', 'all', true); await tick(); assert.equal(calls.length, 0);
+  mode = 'normal'; session.start('Online', 'all', true); await tick();
+  assert.equal(calls.length, 1); session.stop(); assert.ok(calls[0].aborted);
+  pending({ artists: [{ title: 'Stale' }], albums: [], songs: { tracks: [] } }); await tick();
+  assert.ok(!results.some(result => result.artists.some(artist => artist.title === 'Stale')));
+});

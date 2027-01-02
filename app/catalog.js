@@ -1,3 +1,4 @@
+import { searchKey } from './search-keys.js';
 import { artistRoute, normalizeArtistRef, registerYouTubeArtistAlias, resolveArtist } from './artist-identity.js';
 import { withTimeout } from './abort.js';
 import { combineArtistDirectories, mergeDirectoryRecordings } from './artist-directory.js';
@@ -43,64 +44,15 @@ function albumatyTrack({ id, title, artist, artistId, album, albumId, duration, 
   };
 }
 
-let searchRequestId = 0;
-export async function searchCatalog(query, signal, intent, onPartial = () => {}, { submit = true } = {}) {
-  const requestId = ++searchRequestId;
-  const sources = [{ name: 'YouTube Music', load: async () => {
-    const response = await fetch('/api/global/search?' + new URLSearchParams({q:query}), {signal});
-    if (!response.ok) throw Object.assign(new Error('Global catalog unavailable'), {status: response.status});
-    const data = await response.json();
-    return data;
-  }}];
-  const arabic = /\p{Script=Arabic}/u;
-  const albumatyQuery = arabic.test(query) ? (arabic.test(intent?.title || '') ? intent.title : query)
-    : !intent?.title && arabic.test(intent?.artist?.title || '') ? intent.artist.title : submit ? query : '';
-  if (albumatyQuery) {
-    const params = new URLSearchParams({q:albumatyQuery,include:'collections'});
-    sources.push({ name: 'Albumaty', load: async () => {
-      const data = await requestAlbumaty('search?'+params, signal);
-      return { artists: (data.collections?.artists || []).map(artist => ({ ...artist, sourceLabel: 'Albumaty' })),
-        albums: (data.collections?.albums || []).map(album => ({ ...album, sourceLabel: 'Albumaty' })),
-        songs: { tracks: (data.tracks || []).map(albumatyTrack) } };
-    }});
-  }
-  const results = new Map();
-  const diagnostics = [];
-  const states = Object.fromEntries(sources.map(source => [source.name, 'loading']));
-  function combined() {
-    const rows = sources.map(source => results.get(source.name)).filter(Boolean);
-    return { artists: rows.flatMap(row => row.artists || []),
-      albums: rows.flatMap(row => row.albums || []),
-      songs: { tracks: rows.flatMap(row => row.songs?.tracks || []) },
-      sourceStates: { ...states }, diagnostics: [...diagnostics],
-      categoryStates: Object.fromEntries([...results].filter(([, row]) => row.categoryStates)
-        .map(([source, row]) => [source, row.categoryStates])) };
-  }
-  await Promise.all(sources.map(async source => {
-    const started = performance.now();
-    try {
-      const data = await source.load();
-      if (signal.aborted) return;
-      results.set(source.name, data);
-      states[source.name] = Object.values(data.categoryStates || {}).some(value => !['ready','empty'].includes(value))
-        ? 'partial' : (data.artists?.length || data.albums?.length || data.songs?.tracks?.length) ? 'ready' : 'empty';
-    } catch (error) {
-      if (signal.aborted) return;
-      states[source.name] = error.status === 429 ? 'limited' : 'unavailable';
-    }
-    const data = results.get(source.name);
-    for (const [category, rows] of Object.entries({ artists: data?.artists, albums: data?.albums, songs: data?.songs?.tracks })) {
-      diagnostics.push({ requestId, source: source.name, category, elapsedMs: performance.now() - started,
-        queryVariant: source.name === 'Albumaty' && albumatyQuery !== query ? 'verified-alias-or-title' : 'original',
-        status: data?.categoryStates?.[category] || states[source.name], returnedCount: rows?.length || 0 });
-    }
-    if (!signal.aborted && results.size) onPartial(combined());
-  }));
-  signal.throwIfAborted();
-  if (!results.size) throw Object.assign(new Error('All metadata sources unavailable'), {
-    status: Object.values(states).includes('limited') ? 429 : 503, sourceStates: { ...states }
-  });
-  return combined();
+export async function searchCatalog(query, signal, intent, onPartial = () => {}) {
+  const response = await fetch('/api/global/search?' + new URLSearchParams({ q: query }), { signal });
+  if (!response.ok) throw Object.assign(new Error('YouTube Music metadata unavailable'), { status: response.status });
+  const data = await response.json();
+  const categories = data.categoryStates || {};
+  data.sourceStates = { 'YouTube Music': Object.values(categories).includes('unavailable') ? 'partial' : 'ready' };
+  data.categoryStates = { 'YouTube Music': categories };
+  onPartial(data);
+  return data;
 }
 
 export async function loadAlbumatyCollection(kind,item,signal) {
@@ -117,39 +69,33 @@ export async function loadAlbumatyCollection(kind,item,signal) {
   return loadArtistDirectory(item, signal);
 }
 
+// Metadata identity comes from YouTube Music browse IDs. Legacy references
+// remain usable for saved playback and are never queried as metadata sources.
 export async function resolveArtistLinks(item, signal) {
-  const artist = resolveArtist(item);
-  const ids = Object.fromEntries(artist.refs.map(ref => [ref.provider, ref.rawId]));
-  if (ids.musicbrainz && ids.youtube) return artist;
-  const resource = ids.spotify ? 'https://open.spotify.com/artist/' + ids.spotify
-    : ids.youtube ? 'https://www.youtube.com/channel/' + ids.youtube : '';
-  if (!resource) return artist;
-  const result = await fetch('/api/identity?' + new URLSearchParams({ resource }), { signal })
-    .then(response => response.ok ? response.json() : {}).catch(() => ({}));
-  signal.throwIfAborted();
-  if (!result?.mbid) return resolveArtist(artist);
-  const confirmed = Object.entries({ youtube: result.youtube, musicbrainz: result.mbid, spotify: result.spotify })
-    .map(([provider, id]) => normalizeArtistRef(id, provider, 'MusicBrainz relationship')).filter(Boolean);
-  const resolved = resolveArtist(artist, confirmed);
-  if (resolved.refs.some(ref => ref.provider === 'musicbrainz' && ref.rawId === result.mbid)) {
-    resolved.aliases = [...new Set([...resolved.aliases, ...(result.aliases || []).filter(alias => typeof alias === 'string')])];
-  }
-  return resolved;
+  signal?.throwIfAborted();
+  return resolveArtist(item);
 }
 
 const routeMatches = (ref, page) => ref.provider === page.provider &&
   normalizeArtistRef(page.rawId, page.provider)?.rawId === ref.rawId;
 
 export function isFreshArtistDirectory(item, directory, now = Date.now()) {
-  const refs = resolveArtist(item)?.refs.filter(artistRoute) || [];
+  const refs = resolveArtist(item)?.refs.filter(ref => ref.provider === 'youtube') || [];
   const coverage = directory?.coverage || [];
   if (!refs.length || !refs.every(ref => coverage.some(page => routeMatches(ref, page)))) return false;
   return coverage.every(page => ['ready', 'empty', 'partial'].includes(page.status) &&
-    now >= page.asOf && now - page.asOf < 900_000);
+    now >= page.asOf && now - page.asOf < 86_400_000);
 }
 
 export async function loadArtistDirectory(item, signal, onPartial = () => {}, previous) {
   let artist = resolveArtist(item);
+  if (!artist.refs.some(ref => ref.provider === 'youtube')) {
+    const found = await searchCatalog(item.title, signal);
+    const names = [item.title, ...(item.aliases || [])].map(value => value.normalize('NFKC').toLocaleLowerCase());
+    const match = found.artists.find(row => names.includes(row.title.normalize('NFKC').toLocaleLowerCase()));
+    if (!match) throw Error('No matching YouTube Music artist');
+    artist = resolveArtist(match);
+  }
   const directories = new Map();
   for (const directory of previous?.sourceDirectories || []) {
     const rawId = directory.rawId || previous.coverage?.find(page => page.provider === directory.provider)?.rawId;
@@ -169,6 +115,7 @@ export async function loadArtistDirectory(item, signal, onPartial = () => {}, pr
   const snapshot = () => ({ ...combineArtistDirectories(artist, [...directories.values()], [...statuses.values()].flat()),
     sourceDirectories: [...directories.values()] });
   function start(ref) {
+    if (ref.provider !== 'youtube') return;
     const id = artistRoute(ref);
     if (id === undefined || requests.has(ref.provider)) return;
     statuses.set(ref.provider, [{ provider: ref.provider, rawId: ref.rawId, section: 'directory', status: 'pending' }]);
@@ -177,6 +124,7 @@ export async function loadArtistDirectory(item, signal, onPartial = () => {}, pr
         const providerSignal = withTimeout(signal, 22_000);
         const directory = await single('artist', { ...artist, id }, providerSignal);
         providerSignal.throwIfAborted();
+        if (ref.provider === 'youtube' && directory.youtubeChannelId) artist.youtubeChannelId = directory.youtubeChannelId;
         if (ref.provider === 'youtube' && registerYouTubeArtistAlias(ref.rawId, directory.youtubeChannelId)) {
           learnedChannel = true;
           artist = resolveArtist(artist);
@@ -254,40 +202,20 @@ export async function loadArtistPage(item, directory, coverage, signal) {
   return { ...combineArtistDirectories(item, sourceDirectories, next), sourceDirectories };
 }
 
-async function single(kind,item,signal) {
-  if (String(item.id).startsWith('au-')) {
-    const r=await fetch('/api/audius/'+kind+'?'+new URLSearchParams({q:item.id.slice(3)}),{signal});
-    if (!r.ok) throw Error('Audius unavailable');
-    const data=await r.json();
-    for (const t of data.tracks) {t.album=item.title;t.artistId=item.artistId;}
-    return data;
+async function single(kind, item, signal) {
+  let id = String(item.id || '');
+  if (!/^yt-[\w-]+$/.test(id)) {
+    const result = await searchCatalog([item.title, item.artist].filter(Boolean).join(' '), signal);
+    const rows = kind === 'artist' ? result.artists : result.albums;
+    const normalize = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase();
+    const match = rows.find(row => normalize(row.title) === normalize(item.title)
+      && (kind === 'artist' || !item.artist || normalize(row.artist) === normalize(item.artist)));
+    if (!match) throw Error('No matching YouTube Music collection');
+    id = match.id;
   }
-  if (String(item.id).startsWith('mb-')) {
-    const r=await fetch('/api/mb/'+kind+'/'+item.id.slice(3),{signal});
-    if (!r.ok) throw Error('MusicBrainz unavailable');
-    const data=await r.json();
-    for (const track of data.tracks) track.artistId=item.artistId;
-    return data;
-  }
-  if (String(item.id).startsWith('yt-')) {
-    const r = await fetch('/api/global/'+kind+'/'+encodeURIComponent(item.id.slice(3)),{signal});
-    if (!r.ok) throw Object.assign(new Error('Collection unavailable'), { status: r.status });
-    return r.json();
-  }
-  const { tracks, albums = [], artworkUrl } = await requestAlbumaty(
-    `collections/${kind}/${encodeURIComponent(item.id)}`, signal
-  );
-  return {
-    tracks: tracks.map((track) => albumatyTrack({
-      ...track,
-      artist: track.artist || (kind === 'artist' ? item.title : item.artist || ''),
-      album: kind === 'album' ? item.title : track.album,
-      albumId: kind === 'album' ? item.id : track.albumId,
-      artworkUrl: track.artworkUrl || item.artworkUrl
-    })),
-    albums,
-    artworkUrl
-  };
+  const response = await fetch('/api/global/' + kind + '/' + encodeURIComponent(id.slice(3)), { signal });
+  if (!response.ok) throw Object.assign(new Error('Collection unavailable'), { status: response.status });
+  return response.json();
 }
 
 export function restoreAlbumatyTrack(track) {
@@ -297,18 +225,15 @@ export function restoreAlbumatyTrack(track) {
   });
 }
 
-export function loadAlbumatyTrack(trackId, signal) {
-  const id = encodeURIComponent(trackId.slice('albumaty-'.length));
-  return requestAlbumaty(`tracks/${id}`, signal);
+// Legacy saved tracks retain their playback IDs. Artwork URLs are never
+// resolved through a metadata provider for these records.
+export async function loadAlbumatyTrack(id, signal, track) {
+  if (!track?.title || !track.artist) throw Error('Legacy track metadata is incomplete');
+  const data = await searchCatalog(track.artist + ' ' + track.title, signal);
+  const match = data.songs.tracks.find(row => searchKey(row.title) === searchKey(track.title)
+    && searchKey(row.artist) === searchKey(track.artist));
+  if (!match) throw Error('No matching YouTube Music recording');
+  return match;
 }
-
-export function albumatyArtworkUrl(trackId) {
-  const match = ALBUMATY_TRACK_ID.exec(trackId);
-  return match ? `${apiOrigin}/api/albumaty/artwork/${match[1]}` : '';
-}
-
-export function albumatyCollectionArtworkUrl(kind, id) {
-  if ((kind !== 'artist' && kind !== 'album') || !/^\d{1,10}$/.test(id)) return '';
-  return `${apiOrigin}/api/albumaty/artwork/${kind}/${id}`;
-}
-
+export function albumatyArtworkUrl() { return ''; }
+export function albumatyCollectionArtworkUrl() { return ''; }

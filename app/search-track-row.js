@@ -50,11 +50,11 @@ export function createSearchTrackRow({ buildTrackRow, openCollection, getCatalog
       load.disabled = true;
       load.textContent = 'Loading details…';
       try {
-        const info = await loadAlbumatyTrack(track.id, AbortSignal.timeout(8000));
+        const info = await loadAlbumatyTrack(track.id, AbortSignal.timeout(8000), track);
         const updated = {
           ...track,
           artist: info.artist || track.artist,
-          artistId: info.artistId ? `artist:albumaty:${info.artistId}` : track.artistId,
+          artistId: info.artistId || track.artistId,
           album: info.album || track.album,
           albumId: info.albumId || track.albumId,
           artworkUrl: info.artworkUrl || track.artworkUrl

@@ -11,8 +11,8 @@ android {
         applicationId 'app.musicy.player'
         minSdk 24
         targetSdk 35
-        versionCode providers.gradleProperty('musicyVersionCode').map { it.toInteger() }.getOrElse(40)
-        versionName '19.0-preview.20'
+        versionCode providers.gradleProperty('musicyVersionCode').map { it.toInteger() }.getOrElse(42)
+        versionName '19.0-preview.22'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
     // Opt in only when this machine has the key used for the existing Musicy
@@ -29,7 +29,7 @@ def syncWeb = tasks.register('syncWeb', Sync) {
     into layout.buildDirectory.dir('generated/musicy-assets/web')
 }
 def syncBackend = tasks.register('syncBackend', Sync) {
-    from(rootProject.file('..')) { include 'alpha_server.py', 'catalog_service.py', 'albumaty_provider.py', 'providers.py', 'network_usage.py' }
+    from(rootProject.file('..')) { include 'alpha_server.py', 'catalog_service.py', 'albumaty_provider.py', 'providers.py', 'network_usage.py', 'metadata_catalog.py' }
     into layout.buildDirectory.dir('generated/musicy-python')
 }
 android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/musicy-assets'))

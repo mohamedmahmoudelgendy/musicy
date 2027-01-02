@@ -1,9 +1,9 @@
 import { albumMetadataMatch, artistNames, fuzzyArtistMatch, mergeMetadataRows, metadataSources, trackMetadataMatch, verifiedArtistMatch } from './search-metadata.js';
-import { loadArtistIdentities, resolveArtist } from './artist-identity.js';
+import { loadArtistIdentities, registerYouTubeArtistAlias, resolveArtist } from './artist-identity.js';
 import { combineArtistDirectories } from './artist-directory.js';
 import { catalogStore } from './catalog-store.js';
-import { restoreAlbumatyTrack } from './catalog.js';
-import { officialDirectory } from './official-catalog.js';
+import { privateHistoryEnabled } from './storage.js';
+
 import { matchCatalogRecording, recordingVersion } from './recording-match.js';
 import { compactSearchKey, oneEdit, phoneticKey, queryTokens, searchKey, spellingKey, splitTokens, titleAndArtistMatch, versionedQuery } from './search-keys.js';
 
@@ -20,11 +20,14 @@ export class LocalCatalog {
   #artistSpellings = new Map();
   #compactArtists = new Map();
   #tracks = new Map();
+  #albums = new Map();
   #trackReferences = new Map();
   #directories = new Map();
   #recordings;
   #seed;
   #cached = new Map();
+  #indexRows = new Map();
+  #nextIndexRow = 1;
 
   constructor(db, seed) {
     this.#db = db;
@@ -38,13 +41,17 @@ export class LocalCatalog {
     const seed = structuredClone(this.#seed);
     this.#transaction(() => {
       this.#db.exec('DELETE FROM entries');
+      this.#indexRows.clear();
+      this.#nextIndexRow = 1;
       for (const index of [this.#artists, this.#artistNames, this.#artistSpellings,
-        this.#compactArtists, this.#tracks, this.#trackReferences, this.#directories]) index.clear();
+        this.#compactArtists, this.#tracks, this.#albums, this.#trackReferences, this.#directories]) index.clear();
       for (const artist of seed.artists) this.#addArtist(artist);
       for (const [id, directory] of Object.entries(seed.directories)) this.#addDirectory(id, {
-        ...directory, tracks: directory.tracks.map(restoreAlbumatyTrack)
+        ...directory, tracks: directory.tracks || []
       });
-      for (const directory of seed.global || [officialDirectory]) this.#addDirectory(directory.catalogArtist.id, directory);
+      for (const directory of seed.global || []) this.#addDirectory(directory.catalogArtist.id, directory);
+      for (const album of seed.looseAlbums || []) this.#albums.set(album.id, album);
+      for (const track of seed.looseTracks || []) this.#addTrack(track);
       for (const [id, directory] of this.#cached) this.#addDirectory(id, structuredClone(directory));
     });
   }
@@ -78,9 +85,11 @@ export class LocalCatalog {
   #index(id, kind, value, context = []) {
     const title = names(value);
     const phonetic = [...title, ...context].flatMap(queryTokens).map(phoneticKey).filter(Boolean);
-    this.#db.exec('DELETE FROM entries WHERE identity = ?', { bind: [id] });
-    this.#db.exec('INSERT INTO entries VALUES (?, ?, ?, ?, ?)', {
-      bind: [id, kind, title.join(' '), context.join(' '), phonetic.join(' ')]
+    let rowid = this.#indexRows.get(id);
+    if (rowid) this.#db.exec('DELETE FROM entries WHERE rowid = ?', { bind: [rowid] });
+    else { rowid = this.#nextIndexRow++; this.#indexRows.set(id, rowid); }
+    this.#db.exec('INSERT INTO entries(rowid,identity,kind,title,context,phonetic) VALUES (?, ?, ?, ?, ?, ?)', {
+      bind: [rowid, id, kind, title.join(' '), context.join(' '), phonetic.join(' ')]
     });
   }
 
@@ -97,9 +106,12 @@ export class LocalCatalog {
 
   #addArtist(value) {
     value = resolveArtist(value);
-    const id = value.artistId || artistIdentity(value.id);
+    const originalId = value.artistId || artistIdentity(value.id);
+    const youtube = value.refs?.find(ref => ref.provider === 'youtube')?.rawId;
+    const id = youtube ? 'artist:yt:' + youtube : originalId;
     const prior = this.#artists.get(id);
     if (prior) {
+      this.#artists.set(originalId, prior);
       prior.externalIds = { ...value.externalIds, ...prior.externalIds };
       prior.metadataSources = [...new Set([...metadataSources(prior), ...metadataSources(value)])];
       const added=(value.aliases || []).filter(a=>!prior.aliases?.includes(a));
@@ -122,6 +134,7 @@ export class LocalCatalog {
     const title = externalIds.albumaty ? value.title.replace(/^[اأإ]غان[يى]\s+/u, '') : value.title;
     const artist = { ...value, title, artistId: id, externalIds, metadataAliases: artistNames({ ...value, title }).filter(name => name !== title) };
     this.#artists.set(id, artist);
+    if (originalId !== id) this.#artists.set(originalId, artist);
     this.#indexArtistNames(artist);
     return artist;
   }
@@ -158,8 +171,14 @@ export class LocalCatalog {
   #addDirectory(id, directory) {
     const artist = directory.catalogArtist ? this.#addArtist(directory.catalogArtist) : this.artist(id);
     if (artist && directory.artworkUrl) artist.artworkUrl ||= directory.artworkUrl;
+    for (const album of directory.albums || []) this.#albums.set(album.id, { ...album, artistId: album.artistId || artist?.artistId, artist: album.artist || artist?.title });
     const tracks = directory.tracks.map((track) => this.#addTrack(track, artist));
-    this.#directories.set(id, { ...directory, tracks });
+    const key = artist?.artistId || id;
+    const previous = this.#directories.get(key);
+    const unique = rows => [...new Map(rows.map(row => [row.recordingId || row.id, row])).values()];
+    this.#directories.set(key, { ...previous, ...directory,
+      albums: unique([...(previous?.albums || []), ...(directory.albums || [])]),
+      tracks: unique([...(previous?.tracks || []), ...tracks]) });
   }
 
   intent(query) {
@@ -177,11 +196,12 @@ export class LocalCatalog {
   }
 
   artist(id) {
-    return this.#artists.get(id) || this.#artists.get(artistIdentity(id));
+    if (typeof id !== 'string') return undefined;
+    return this.#artists.get(id) || this.#artists.get(id.startsWith('yt-') ? 'artist:yt:' + id.slice(3) : artistIdentity(id));
   }
 
   directory(id) {
-    return this.#directories.get(id);
+    return this.#directories.get(id) || this.#directories.get(this.artist(id)?.artistId);
   }
 
   hasFreshDirectory(id) {
@@ -194,21 +214,26 @@ export class LocalCatalog {
 
   rememberDirectory(id, directory, cache = true) {
     const cached = {
-      ...directory, fetchedAt: cache ? Date.now() : directory.fetchedAt,
+      ...directory, metadataSchema: 1, fetchedAt: cache ? Date.now() : directory.fetchedAt,
       catalogArtist: directory.catalogArtist || this.artist(id)
     };
+    if (cache && cached.catalogArtist?.id?.startsWith('yt-')) {
+      persistMetadata({ directories: { [id]: cached } });
+    }
     const snapshot = structuredClone(cached);
     this.#cached.set(id, snapshot);
     this.#transaction(() => this.#addDirectory(id, cached));
-    if (cache) catalogStore.cacheDirectory(id, cached).then(stored => {
+    if (cache && !privateHistoryEnabled()) catalogStore.cacheDirectory(id, cached).then(stored => {
       if (!stored && this.#cached.get(id) === snapshot) this.forgetCachedDirectories([id]);
     }).catch(() => {});
     return this.directory(id);
   }
 
   merge(result) {
+    persistMetadata({ artists: result.artists || [], albums: result.albums || [], tracks: result.songs?.tracks || [] });
     this.#transaction(() => {
       result.artists = result.artists.map((artist) => this.#addArtist(artist));
+      for (const album of result.albums || []) this.#albums.set(album.id, album);
       result.songs.tracks = result.songs.tracks.map((track) => {
         const known = this.recording(track.id);
         const match = known || matchCatalogRecording(track, this.#tracks.values(), (id) => this.artist(id));
@@ -246,17 +271,22 @@ export class LocalCatalog {
     return { ...sources, ...combineArtistDirectories(primary, [...unique, { tracks }], sources.coverage || []) };
   }
 
+  albumDirectory(id) {
+    const album = this.#albums.get(id);
+    if (album) return { artworkUrl: album.artworkUrl,
+      tracks: [...this.#tracks.values()].filter(track => track.albumId === id) };
+  }
+
+  rememberAlbum(album, directory) {
+    if (!album.id?.startsWith('yt-')) return;
+    this.#albums.set(album.id, album);
+    const tracks = (directory.tracks || []).map(track => ({ ...track, albumId: track.albumId || album.id }));
+    persistMetadata({ albums: [album], tracks });
+    this.merge({ artists: [], albums: [], songs: { tracks } });
+  }
+
   albumsMatching(phrase) {
-    const albums = [];
-    for (const directory of this.#directories.values()) {
-      for (const album of directory.albums || []) {
-        if (albumMetadataMatch(phrase, album, directory.catalogArtist)) {
-          albums.push({ ...album, artist: album.artist || directory.catalogArtist?.title,
-            artistId: album.artistId || directory.catalogArtist?.artistId });
-        }
-      }
-    }
-    return mergeMetadataRows('album', albums).slice(0, LIMIT);
+    return [...this.#albums.values()].filter(album => albumMetadataMatch(phrase, album, this.artist(album.artistId))).slice(0, LIMIT);
   }
 
   find(query) {
@@ -329,6 +359,17 @@ export class LocalCatalog {
   }
 }
 
+// Serialize writes. Private sessions never persist newly discovered metadata.
+let metadataWrites = Promise.resolve();
+function persistMetadata(data) {
+  if (privateHistoryEnabled()) return;
+  metadataWrites = metadataWrites.catch(() => {}).then(async () => {
+    if (privateHistoryEnabled()) return;
+    await fetch('/api/catalog/metadata', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  }).catch(() => {});
+}
+
 let opening;
 let loadedCatalog;
 export const getLoadedLocalCatalog = () => loadedCatalog;
@@ -336,14 +377,21 @@ export const getLoadedLocalCatalog = () => loadedCatalog;
 export function loadLocalCatalog() {
   opening ??= Promise.all([
     import('./catalog-sqlite.js'),
-    fetch('./catalog-index.json').then((response) => response.json()),
+    fetch('/api/catalog/metadata').then((response) => { if (!response.ok) throw Error('Catalog unavailable'); return response.json(); }),
     catalogStore.directories().catch(() => []),
     loadArtistIdentities()
   ]).then(async ([{ default: init }, seed, cached]) => {
+    for (const artist of seed.artists || []) {
+      if (artist.id?.startsWith('yt-')) registerYouTubeArtistAlias(artist.id.slice(3), artist.youtubeChannelId);
+    }
     const sqlite = await init();
-    seed.global = await fetch("./global-seed.json").then(r=>r.json());
+
     const catalog = new LocalCatalog(new sqlite.oo1.DB(':memory:'), seed);
-    for (const { id, directory } of cached) catalog.rememberDirectory(id, directory, false);
+    for (const { id, directory } of cached) {
+      if (id.startsWith('device-') || (directory.metadataSchema === 1 && directory.catalogArtist?.id?.startsWith('yt-'))) {
+        catalog.rememberDirectory(id, directory, false);
+      }
+    }
     document.addEventListener('musicy-catalog-evicted', event => catalog.forgetCachedDirectories(event.detail));
     loadedCatalog = catalog;
     return loadedCatalog;

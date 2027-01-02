@@ -134,8 +134,16 @@ export function allowArtwork(src, base = globalThis.location?.href, { visible = 
   return decideRequest({ kind: 'art', visible }).decision === 'allow';
 }
 
+// This endpoint only reads/writes the device's SQLite metadata database.
+function localCatalogRequest(input, base) {
+  try {
+    const url = new URL(typeof input === 'object' && input?.url ? input.url : input, base);
+    return url.origin === new URL(base).origin && url.pathname === '/api/catalog/metadata' && !url.search;
+  } catch { return false; }
+}
+
 export function allowsNetworkRequest(input, base = globalThis.location?.href) {
-  if (mode !== 'offline') return true;
+  if (mode !== 'offline' || localCatalogRequest(input, base)) return true;
   return localAsset(typeof input === 'object' && input?.url ? input.url : input, base);
 }
 
@@ -164,7 +172,7 @@ export function installNetworkPolicy() {
     }
     const target = typeof input === 'object' && input?.url ? input.url : input;
     const base = globalThis.location?.href;
-    if (localAsset(target, base)) return original(input, options);
+    if (localAsset(target, base) || localCatalogRequest(target, base)) return original(input, options);
     if (base && privateHistoryEnabled()) {
       try {
         const url = new URL(target, base);

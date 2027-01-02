@@ -166,7 +166,7 @@ public final class MainActivity extends Activity {
                         if (!ready.createNewFile() && !ready.isFile()) throw new IOException("Asset marker");
                     }
                     if (!Python.isStarted()) Python.start(new AndroidPlatform(getApplicationContext()));
-                    Python.getInstance().getModule("android_entry").callAttr("start", assets.getAbsolutePath());
+                    Python.getInstance().getModule("android_entry").callAttr("start", assets.getAbsolutePath(), getFilesDir().getAbsolutePath());
                 }
                 runOnUiThread(() -> {
                     if (!isDestroyed()) openWeb();

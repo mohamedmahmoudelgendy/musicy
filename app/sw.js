@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alpha-music-v19-preview.24';
+const CACHE_NAME = 'alpha-music-v19-preview.26';
 
 const APP_SHELL = [
   './',
@@ -10,19 +10,18 @@ const APP_SHELL = [
   './vendor-ui.css',
   './vendor-ui.js',
   './styles.css',
-  './abort.js', './app.js', './alpha.css', './inferno.css', './discovery.js', './device.js', './listening-cache.js', './global-seed.json',
+  './abort.js', './app.js', './alpha.css', './inferno.css', './discovery.js', './device.js', './listening-cache.js',
   './catalog.js', './collection-history.js',
-  './catalog-index.json',
+  './metadata-seed.json',
   './catalog-sqlite.js',
   './sqlite3.wasm',
   './catalog-store.js',
-  './local-catalog.js',
+  './local-catalog.js', './catalog-refresh.js', './catalog-refresh-selection.js',
   './search-keys.js',
   './search-results.js',
   './search-session.js',
   './search-track-row.js',
   './catalog-audio-tags.js',
-  './official-catalog.js',
   './offline-audio.js',
   './recording-audio.js',
   './recording-match.js',

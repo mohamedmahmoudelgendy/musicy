@@ -100,8 +100,15 @@ export function createTrackViews({ player, toggleLike, openPlaylistPicker, track
   }
 
   function queueButton(track) {
-    return iconButton('queue-add', translate('Add {track} to queue', { track: track.title }),
-      () => player.enqueueTrack(track, false));
+    const button = iconButton('queue-add', translate('Add {track} next', { track: track.title }), () => {
+      if (track.playable === false) return;
+      player.enqueueNext(track);
+      button.replaceChildren(icon('check-circle'));
+      clearTimeout(button.resetTimer);
+      button.resetTimer = setTimeout(() => button.replaceChildren(icon('queue-add')), 1200);
+    });
+    button.disabled = track.playable === false;
+    return button;
   }
 
   function paintLike(button) {

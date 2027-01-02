@@ -39,7 +39,7 @@ test('the bridge receives bounded contiguous chunks and does not play before the
   const prepared = await prepareLocalPlayback(queue, native);
   assert.deepEqual(events, [
     ['clear'], ['begin', 200_000], ['append', 'token', 0, 196608],
-    ['append', 'token', 196608, 3392], ['stage', 'token', 'a'.repeat(64), 'Track 0', 'Artist', 'device-0', 'q-0']
+    ['append', 'token', 196608, 3392], ['stage', 'token', 'a'.repeat(64), 'Track 0', 'Artist', 'device-0', 'q-0', '']
   ]);
   prepared.start();
   prepared.cancel();

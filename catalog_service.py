@@ -125,6 +125,7 @@ def search(query):
                          for i in rows.get('artists', []) if i.get('browseId')],
                 albums=[dict(id='yt-'+item['browseId'], title=item['title'],
                              artist=', '.join(a['name'] for a in item.get('artists') or []),
+                             artistId=('artist:yt:' + item['artists'][0]['id']) if item.get('artists') and item['artists'][0].get('id') else '',
                              year=item.get('year'), artworkUrl=picture(item),
                              sourceLabel='YouTube Music')
                         for item in rows.get('albums', []) if item.get('browseId') and item.get('title')],
@@ -308,6 +309,18 @@ def browse(section, key, refresh_bucket):
 
 def musicbrainz_collection(kind, key):
     return providers.metadata_album(key) if kind == 'album' else providers.metadata_releases(key)
+
+
+def youtube_artist_releases(ids):
+    releases = []
+    for key in ids[:3]:
+        try:
+            directory = collection('artist', key)
+            for album in directory['albums'][:4]:
+                releases.append(dict(album, credits=[{'id': key}]))
+        except Exception:
+            continue
+    return {'releases': releases}
 
 
 def recent_artist_releases(ids):

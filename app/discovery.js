@@ -21,8 +21,6 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
   const catalog = await loadLocalCatalog().catch(() => null);
   const host = document.querySelector('#alphaMixes');
   const chartHost = document.querySelector('#alphaCharts');
-  const seed = await fetch('./global-seed.json').then(r => r.json()).catch(() => []);
-  const english = Array.isArray(seed) ? seed : [];
   const cards = el('div', 'alpha-mixes');
   const mixPage = document.querySelector('#viewMix');
   const mixTitle = mixPage.querySelector('#mixTitle');
@@ -90,8 +88,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
 
   function artistTracks(artist) {
     const directory = catalog?.directory(artist.id) || catalog?.directory(catalog?.artist(artist.artistId)?.id);
-    const global = english.find(item => (item.tracks || []).some(track => track.artistId && track.artistId === artist.artistId));
-    return directory?.tracks?.length ? directory.tracks : global?.tracks || artist.tracks;
+    return directory?.tracks?.length ? directory.tracks : artist.tracks || [];
   }
 
   const heading = el('h2', '', t('Made for you'));
@@ -370,8 +367,8 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
         like: () => runChartAction('like', index, track),
         playlist: () => runChartAction('playlist', index, track)
       });
-      const addCopy = iconButton('queue-add', t('Add {track} to queue', { track: track.title }),
-        () => runChartAction('queue', index, track));
+      const addCopy = iconButton('queue-add', t('Add {track} next', { track: track.title }),
+        () => runChartAction('next', index, track));
       for (const button of [play, ...library, addCopy, more]) button.classList.add('chart-row-action');
       appendSongCard(row, entry, {
         play, cover: el('span', 'queue-handle', songArtwork(entry)), artistLink: true, library, addCopy, more
@@ -500,14 +497,14 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     return libraryHistory('artist', state, catalog).filter(artist => artist.plays.length);
   }
 
-  function musicBrainzId(artist) {
-    return artist.externalIds?.musicbrainz || catalog?.artist(artist.artistId || artist.id)?.externalIds?.musicbrainz;
+  function youtubeId(artist) {
+    return artist.externalIds?.youtube || catalog?.artist(artist.artistId || artist.id)?.externalIds?.youtube;
   }
 
   function refreshFavoriteReleases() {
     if (state.activeView !== 'home' || document.hidden
       || decideRequest({ kind: 'metadata', trigger: 'background' }).decision !== 'allow') return;
-    const ids = [...new Set(activeListeners().map(musicBrainzId).filter(Boolean))].slice(0, 3).sort();
+    const ids = [...new Set(activeListeners().map(youtubeId).filter(Boolean))].slice(0, 3).sort();
     const key = ids.join(',');
     if (key === favoriteKey && (favoriteRequest || Date.now() < favoriteUntil)) return;
     if (favoriteKey !== key) favoriteReleases = [];
@@ -543,7 +540,7 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
     const names = new Set(artists.flatMap(artist => [artist.title, ...(artist.aliases || [])]).map(searchKey));
     const ids = new Set(artists.flatMap(artist => [
       artist.externalIds?.youtube || catalog?.artist(artist.artistId || artist.id)?.externalIds?.youtube,
-      musicBrainzId(artist)
+      youtubeId(artist)
     ]).filter(Boolean));
     const similar = artists.flatMap(artist => catalog?.directory(artist.id)?.relatedArtists || []);
     const similarIds = new Set(similar.map(artist => artist.id).filter(Boolean));
@@ -589,8 +586,9 @@ export async function discover(player, state, buildTrackRow, search, setView, { 
       const row = el('button', 'mobile-library-row');
       row.type = 'button';
       const artwork = el('img');
-      const artist = artists.find(entry => searchKey(entry.title) === searchKey(credits(album)[0].name)
-        || musicBrainzId(entry) === credits(album)[0].id && Boolean(credits(album)[0].id));
+      const artist = artists.find(entry => (credits(album)[0].name
+        && searchKey(entry.title) === searchKey(credits(album)[0].name))
+        || (credits(album)[0].id && youtubeId(entry) === credits(album)[0].id));
       const candidate = album.artworkUrl || artist?.artworkUrl || './sonora-hero.webp';
       artwork.loading = 'lazy';
       setArtworkImage(artwork, candidate, './sonora-hero.webp');

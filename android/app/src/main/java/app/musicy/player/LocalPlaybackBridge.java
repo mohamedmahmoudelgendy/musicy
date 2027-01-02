@@ -105,7 +105,7 @@ public final class LocalPlaybackBridge implements AutoCloseable {
     }
 
     @JavascriptInterface
-    public synchronized boolean stage(String token, String fingerprint, String title, String artist, String id, String uid) {
+    public synchronized boolean stage(String token, String fingerprint, String title, String artist, String id, String uid, String artwork) {
         if (!matches(token) || title == null || artist == null || title.length() > 240 || artist.length() > 240
                 || id == null || !id.matches("device-[A-Za-z0-9_-]{1,128}") || uid == null || !uid.matches("[A-Za-z0-9_-]{0,128}")
                 || transfer.written != transfer.size || !mayStartPlayback()) return false;
@@ -122,6 +122,7 @@ public final class LocalPlaybackBridge implements AutoCloseable {
         entry.putString("artist", artist);
         entry.putString("id", id);
         entry.putString("uid", uid);
+        if (artwork != null && artwork.length() <= 2048) entry.putString("artwork", artwork);
         staged.add(entry);
         stagedBytes += completed.size;
         transfer = null;

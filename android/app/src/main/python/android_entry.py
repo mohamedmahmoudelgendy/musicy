@@ -5,15 +5,17 @@ from pathlib import Path
 from threading import Thread
 
 from alpha_server import Handler
+import metadata_catalog
 
 _server = None
 
 
-def start(web_directory):
+def start(web_directory, data_directory):
     global _server
     if _server is not None:
         return
     web = Path(web_directory)
+    metadata_catalog.configure(Path(data_directory) / 'metadata-v1.sqlite3', web / 'metadata-seed.json')
     if not (web / 'index.html').is_file():
         raise RuntimeError('Bundled web files are missing')
     _server = ThreadingHTTPServer(('127.0.0.1', 41735), partial(Handler, web_directory=web))

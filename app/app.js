@@ -1,4 +1,4 @@
-import { bindSmartOffline } from './smart-offline.js';
+import { bindCatalogRefresh } from './catalog-refresh.js';
 import { expireCollectionHistory, HISTORY_AGE, migrateListeningHistory, rememberCollection, trackCollection } from './collection-history.js';
 import { els } from './app-dom.js';
 import { persist, state } from './app-state.js';
@@ -121,7 +121,7 @@ document.addEventListener('musicy-language', () => {
   renderQueues(player, trackContextMenu, trackViews);
   renderHomeShortcuts();
 });
-bindSmartOffline(() => state.queue[state.currentIndex]);
+
 bindPlayerControls(player, { toggleLike, openPlaylistPicker });
 bindMobilePlayer({ openQueue: () => {
   setView('queue');
@@ -399,6 +399,7 @@ function expireHistory() {
 
 setInterval(expireHistory, 60_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) expireHistory(); });
+bindCatalogRefresh(state);
 bindPreferences({
   recentTracks: () => state.recentTracks, removeRecentTrack,
   recentSearches: searchHistory.items, removeRecentSearch: searchHistory.remove

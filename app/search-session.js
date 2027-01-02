@@ -11,7 +11,7 @@ const FOUND_MS = 300_000;
 const MISS_MS = 30_000;
 const blank = () => ({ artists: [], albums: [], tracks: [], bestArtist: null, bestTrack: null });
 const incomplete = result => Object.values(result?.sourceStates || {}).some(state => !['ready','empty'].includes(state));
-const searchCacheKey = query => [spellingKey(query), interfaceLanguage(), 'yt-albumaty-v2'].join('|');
+const searchCacheKey = query => [spellingKey(query), interfaceLanguage(), 'yt-local-v1'].join('|');
 
 // Android's WebView 113 supports timeout(), but not AbortSignal.any().
 function joinSignals(first, second) {
@@ -42,13 +42,11 @@ export function createSearchSession(onResults, countSavedPlaylists, dependencies
     const hits = catalog?.find(query.replace(/^(?:أغنية|اغنية|اغنيه)\s+/u,'')) || blank();
     const result = project({ ...blank(), ...hits, albums: category !== 'tracks' && category !== 'artist'
       && phrase ? catalog?.albumsMatching(phrase) || [] : [] }, category);
-    const artist = result.artists.some((item) => searchKey(item.title).startsWith(phrase));
-    const song = result.tracks.some((item) => searchKey(item.title).startsWith(phrase));
     const savedCount = category === 'all' || category === 'playlist' ? countSavedPlaylists(phrase) : 0;
-    const coverage = Boolean(savedCount || result.bestArtist || result.bestTrack || result.albums.length
-      || (category !== 'tracks' && (hits.matchedArtist && result.artists.length || artist))
-      || (category !== 'artist' && result.tracks.length && (hits.matchedTrack || song
-        || (category === 'tracks' && hits.matchedArtist))));
+    // An artist match alone cannot cover a query for a particular song.
+    const coverage = Boolean(savedCount || (category !== 'tracks' && hits.matchedArtist && result.artists.length)
+      || (category !== 'artist' && result.tracks.length && hits.matchedTrack)
+      || (category !== 'tracks' && category !== 'artist' && result.albums.length));
     return { ...result, coverage, savedCount };
   }
 
@@ -75,7 +73,7 @@ export function createSearchSession(onResults, countSavedPlaylists, dependencies
 
   function remember(key, filtered, submitted = false) {
     const complete = !incomplete(filtered);
-    const result = complete ? catalog?.merge(filtered) || filtered : filtered;
+    const result = catalog?.merge(filtered) || filtered;
     const found = result.songs.tracks.length || result.artists.length || result.albums.length;
     const ttl = complete && found ? FOUND_MS : MISS_MS;
     const now = Date.now();
@@ -159,7 +157,7 @@ export function createSearchSession(onResults, countSavedPlaylists, dependencies
     const entry = cache.get(key);
     const cached = entry?.expires > Date.now() ? entry : undefined;
     const mode = getMode();
-    if (mode === 'offline') return show(state, hits);
+    if (mode === 'offline' || hits.coverage) return show(state, hits);
     if (cached?.complete && (!submit || cached.submitted)) return show(state, hits, cached.result);
     let ongoing = inFlight.get(key);
     // Explicit lookup can cover more providers than speculative typing.
@@ -180,40 +178,6 @@ export function createSearchSession(onResults, countSavedPlaylists, dependencies
     try {
       const remote = await request(query, key, submit);
       show(state, local(query, category), remote, incomplete(remote) ? 'partial' : undefined);
-      const candidates = [...hits.artists, ...remote.artists].filter(artist => artistNames(artist)
-        .some(name => compactSearchKey(name) === compactSearchKey(query)));
-      const target = candidates.map(artist => resolveArtist(artist)).find(artist => artist.refs.some(ref => ref.provider === 'youtube' || ref.provider === 'spotify') &&
-        !artist.refs.some(ref => ref.provider === 'musicbrainz'));
-      if (active === state && submit && target) {
-        const controller = state.alias = new AbortController();
-        try {
-          const signal = joinSignals(controller.signal, AbortSignal.timeout(6000));
-          const enriched = await resolveArtistLinks(target, signal);
-          if (active !== state || signal.aborted) return;
-          await rememberArtistIdentity(enriched);
-          if (active !== state || signal.aborted) return;
-          const artists = remote.artists.map(artist => canonicalArtistKey(artist) === canonicalArtistKey(target) ? enriched : artist);
-          if (!artists.includes(enriched)) artists.push(enriched);
-          const result = remember(key, { ...remote, artists }, true);
-          show(state, local(query, category), result, incomplete(result) ? 'partial' : undefined);
-        } catch {} finally { if (state.alias === controller) state.alias = undefined; }
-      }
-      if (active === state && submit && getMode() === 'normal' && !incomplete(remote) && !hits.coverage && !remote.artists.length &&
-          !remote.songs.tracks.length && ['all','artist'].includes(category)) {
-        const controller = state.alias = new AbortController();
-        const signal = joinSignals(controller.signal, AbortSignal.timeout(6000));
-        try {
-          const response = await requestMetadata('/api/artist-aliases?' + new URLSearchParams({ q: query }), { signal });
-          if (response.ok) {
-            const artists = await response.json();
-            if (!signal.aborted && active === state) {
-              const enriched = remember(key, filterOnline(query, { ...remote, artists }), true);
-              show(state, local(query, category), enriched);
-            }
-          }
-        } catch {} // optional metadata enrichment must not override an already displayed result
-        finally { if (state.alias === controller) state.alias = undefined; }
-      }
     } catch (error) {
       if (error.name === 'AbortError' && active !== state) return;
       const remote = cached || error.sourceStates ? { ...blank(), songs: { tracks: [] },

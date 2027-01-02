@@ -160,3 +160,18 @@ test('cannot enable shuffle with fewer than two upcoming occurrences',()=>{
     assert.deepEqual(loads,[]);
   }
 });
+
+
+test('Add next inserts a remote chart occurrence after the current track without loading audio', () => {
+  const tracks = ['current', 'later'].map(local);
+  const { state, audio, player, loads } = fixture(tracks.map(makeQueueEntry), 0);
+  audio.src = 'mock:current';
+  audio.paused = false;
+  const chart = { ...remote, chartOrigin: { id: 'trending-now', index: 3 } };
+  player.enqueueNext(chart);
+  assert.deepEqual(state.queue.map(track => track.id), [tracks[0].id, chart.id, tracks[1].id]);
+  assert.deepEqual(state.queue[1].chartOrigin, chart.chartOrigin);
+  assert.equal(state.currentIndex, 0);
+  assert.equal(audio.src, 'mock:current');
+  assert.deepEqual(loads, []);
+});
